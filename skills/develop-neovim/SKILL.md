@@ -15,6 +15,14 @@ argument-hint: <要开发或排查的 Neovim 功能>
 3. 只修改选定工作树；检查并保留其已有未提交改动。
 4. 读取该工作树的 `AGENTS.md`、相关 README 段落及受影响 Lua 文件。
 
+## 安装与升级
+
+1. 用 `type -a nvim`、`nvim --version`、配置软链和包管理器记录确认本机入口；不要把文档里的另一台机器版本当成现场事实。
+2. 优先沿用现有包管理器升级，刷新元数据并核对用户指定的精确版本；只有包管理器不提供目标版本或用户选择并行安装时才使用官方 release asset，并核对平台与 SHA256。按用户要求决定是否保留旧版本，不默认更新全部插件或替换 Noice/Blink。
+3. 包管理器已有 PATH 入口时直接升级该入口，不为升级默认另装一份或修改 rc。需要手动安装时先检查目标目录、链接碰撞和 PATH 优先级，创建 `~/.local/bin/nvim` 并不保证它先于 Homebrew 命中。修改 shell 启动文件前明确说明文件及 PATH 改动，并取得授权；权限拒绝后不要改用其它入口绕过。
+4. 先在隔离配置、data/state/cache 和插件资源副本中测试，避免 lazy、Mason 或 parser 自动安装修改现用环境；不要 source/restart 用户的 tmux server。
+5. 区分必须适配与待实测项：0.13 的 `autoread` 开关仍需保留；只有实测 watcher 和外部冲突处理后才精简 `AutoReload`。目录接管先测试 Neo-tree，不因 Netrw 被替换就直接禁用新插件。
+
 ## 修改约定
 
 - 核心选项放 `lua/config/options.lua`，全局键位放 `lua/config/keymaps.lua`，插件行为放 `lua/plugins/<name>.lua`。
@@ -30,8 +38,8 @@ argument-hint: <要开发或排查的 Neovim 功能>
 
 按交互语义复用现有入口，修改前先确认 provider，避免为同类场景再加一个弹窗：
 
-- 短时通知用 `vim.notify → Noice → Snacks Notifier`；文本输入用 `vim.ui.input → Snacks Input`；普通单选用 `vim.ui.select → Snacks Picker`。
-- 搜索、多选、预览和跨 tab 跳转保留 Telescope；命令行、消息历史与 LSP 文档保留 Noice。
+- 通知用 `vim.notify → nvim_echo → ui2`，由 options.lua 的适配保留标题与消息 ID；Snacks notifier 停用。文本输入用 `vim.ui.input → Snacks Input`，普通单选用 `vim.ui.select → Snacks Picker`。
+- 搜索、多选、预览和跨 tab 跳转保留 Telescope；命令行与消息历史使用原生 ui2（Noice spec 停用供试用回退），LSP 文档使用原生浮窗与 Treesitter 高亮。
 - Neo-tree、Trouble、Diffview、DAP REPL、Toggleterm 是持久专用面板，不要强行改成 picker 或通知。
 - 原生诊断 float、gitsigns hunk/blame、Blink completion 是轻量专用浮层，保持各自语义。
 - 敏感输入与同步 `vim.fn.input`（如 LeetCode cookie、DAP 路径）先评估历史记录与异步兼容，不能直接套 Snacks Input。
@@ -39,7 +47,7 @@ argument-hint: <要开发或排查的 Neovim 功能>
 ## 验证
 
 1. 读取 `<ROOT>/skills/verify-nvim-config/SKILL.md`。
-2. 运行 `<ROOT>/skills/verify-nvim-config/verify.sh [受影响的 Lua 文件...]`；这是语法与启动烟测，不是最终交互验证。
+2. 运行 `<ROOT>/skills/verify-nvim-config/verify.sh [受影响的 Lua 文件...]`；并行安装可通过 `NVIM_BIN` 指定目标二进制，无需先改 PATH。脚本兼容 Bash 3.2；这是语法与启动烟测，不是最终交互验证。
 3. 对 keymap、UI、终端、剪贴板、LSP/DAP 或命令行为，在隔离 tmux 中启动真实 `nvim`，发送真实按键/命令并捕获 pane；验证正常路径和一个邻近边界。
 4. 插件依赖需从公开 Lazy spec/命令入口触发，不能只 `require()` 内部模块。
 5. 最后检查 diff；失败、环境限制和未覆盖项必须明确报告。

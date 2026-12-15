@@ -20,3 +20,9 @@ ble-bind -m vi_smap --cursor 2
 # fzf integration
 ble-import integration/fzf-completion
 ble-import integration/fzf-key-bindings
+
+# Ctrl-Z 留给 tmux，各行编辑模式均不触发挂起。
+for _tmux_keymap in emacs vi_imap vi_nmap vi_omap vi_xmap vi_smap; do
+    ble-bind -m "$_tmux_keymap" -k C-z nop
+done
+unset _tmux_keymap

@@ -45,7 +45,10 @@ config=$(cd "$(dirname "$config")" >/dev/null 2>&1 && printf '%s/%s' "$PWD" "$(b
 config_dir=$(dirname "$config")
 
 fail=0
-mapfile -t shell_files < <(find "$config_dir/scripts" -maxdepth 1 -type f -name '*.sh' -print 2>/dev/null | sort)
+shell_files=()
+while IFS= read -r -d '' file; do
+    shell_files+=("$file")
+done < <(find "$config_dir/scripts" -maxdepth 1 -type f -name '*.sh' -print0 2>/dev/null)
 for file in "${shell_files[@]}"; do
     if ! bash -n "$file"; then
         printf 'FAIL  shell syntax: %s\n' "$file"
@@ -110,7 +113,20 @@ assert_equal status-justify absolute-centre "$(tx show-options -gv status-justif
 assert_binding R source-file
 assert_binding c config-pick.sh
 assert_binding f path-pick.sh
-assert_binding p previous-window
+if [ "$(tx display-message -p '#{>=:#{version},3.8a}')" = 1 ]; then
+    for key in c f y '?'; do
+        assert_binding "$key" 'new-pane -'
+    done
+else
+    for key in c f y '?'; do
+        assert_binding "$key" display-popup
+    done
+fi
+assert_binding p paste-buffer
+for key in n P; do
+    output=$(tx list-keys -T prefix | awk -v key="$key" '$1 == "bind-key" && $2 == "-T" && $3 == "prefix" && $4 == key')
+    assert_equal "prefix-$key-binding" "" "$output"
+done
 assert_binding y yazi
 assert_binding '?' tldr-popup.sh
 
@@ -118,7 +134,7 @@ features=$(tx show-options -gv terminal-features 2>/dev/null || true)
 feature_count=$(printf '%s\n' "$features" | grep -Fo 'xterm*:RGB:usstyle' | wc -l | tr -d ' ')
 assert_equal terminal-features-custom-count 1 "$feature_count"
 
-if [ "$(tx display-message -p '#{>=:#{version},3.3}')" = 1 ]; then
+if [ "$(tx display-message -p '#{&&:#{>=:#{version},3.3},#{<:#{version},3.8a}}')" = 1 ]; then
     assert_equal popup-border-lines rounded "$(tx show-options -gv popup-border-lines)"
 fi
 

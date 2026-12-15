@@ -60,7 +60,7 @@ tmux 内 nvim 通过 OSC 52 + tmux passthrough 写入系统剪贴板（服务端
 | 快捷键 | 功能 |
 |--------|------|
 | `prefix + t` | 新建窗口 |
-| `prefix + n/p` | 下一个/上一个窗口 |
+| `prefix + Tab` | 原生模糊窗口切换（3.8+） |
 | `prefix + 1-9` | 切到窗口 1-9 |
 | `prefix + ,` | 重命名窗口 |
 | `prefix + &` | 关闭窗口 |
@@ -74,6 +74,7 @@ tmux 内 nvim 通过 OSC 52 + tmux passthrough 写入系统剪贴板（服务端
 | `prefix + w` | 窗口选择器（行首带 AI 状态图标） |
 | `prefix + a` | **AI 会话选择器** —— 跨所有会话只列正在跑的 AI，模糊搜索 + 右侧实时预览 |
 | `prefix + N` | 下一个 session |
+| `prefix + Shift-Tab` | 原生模糊会话切换（3.8+） |
 | `prefix + .` | 重命名 session |
 | `prefix + d` | detach |
 
@@ -96,7 +97,7 @@ tmux 内 nvim 通过 OSC 52 + tmux passthrough 写入系统剪贴板（服务端
 
 状态来源：qodercli 把状态写在它自己的 `pane_title` 里；Claude Code 不写，但它自己维护 `~/.claude/sessions/*.json`（就是它 fleetview 用的那份）。`scripts/ai-status.sh` 每 `status-interval`（2 秒）把两边归一化后写进 pane 选项 `@ai_state`，上面四处读的都是它。两个 CLI 都**零配置**，不需要挂任何 hook。
 
-图标最多滞后一个 `status-interval`（2 秒）；busy 的转圈动画不受它限制——**tmux 3.8+** 由状态行里的原生 `#{A/…}` 自绘（tmux 每 100ms 自动重绘换帧，零后台进程），更旧的 server 由 `scripts/ai-spin.sh` 的 burst 以 ~10Hz 独立刷新。**tmux 的 format 故意不直接读 `pane_title`** —— 标题是 CLI 自己的地盘（Claude 运行时会不停改写），我们插手就会互相覆盖，图标会闪。
+图标最多滞后一个 `status-interval`（2 秒）；busy 的转圈动画不受它限制——**tmux 3.8+** 由状态行里的原生 `#{A/…}` 自绘（tmux 每 100ms 自动重绘换帧，零后台进程），更旧的 server 由 `scripts/ai-spin.sh` 的 burst 以 ~10Hz 独立刷新；macOS 用 Python 3 标准库启动并加锁，无需 GNU `setsid`/`flock`。**tmux 的 format 故意不直接读 `pane_title`** —— 标题是 CLI 自己的地盘（Claude 运行时会不停改写），我们插手就会互相覆盖，图标会闪。
 
 ### AI 会话选择器（`prefix + a`）
 
@@ -140,7 +141,7 @@ tmux 内 nvim 通过 OSC 52 + tmux passthrough 写入系统剪贴板（服务端
 | 行选择 | `V` |
 | 块选择 | `Ctrl+v` |
 | 复制 | `y` —— **复制后留在 copy-mode**，滚动位置不变，可以接着选下一段 |
-| 粘贴 | `prefix + P` |
+| 粘贴 | `prefix + p` |
 
 ### 剪贴板互通
 
@@ -153,7 +154,7 @@ tmux 内 nvim 通过 OSC 52 + tmux passthrough 写入系统剪贴板（服务端
                                   └──→ nvim 里 p 读 tmux buffer
 ```
 
-| 在哪复制 | 本地 Cmd+V | tmux `prefix + P` | nvim `p` |
+| 在哪复制 | 本地 Cmd+V | tmux `prefix + p` | nvim `p` |
 |---------|-----------|------------------|---------|
 | nvim 里 `y` | ✅ | ✅ | ✅ |
 | tmux 里 `y` | ✅ | ✅ | ✅ |
@@ -172,16 +173,22 @@ tmux 内 nvim 通过 OSC 52 + tmux passthrough 写入系统剪贴板（服务端
 
 | 快捷键 | 功能 |
 |--------|------|
-| `prefix + ?` | 打开 tldr 命令速查（双模式 popup） |
+| `prefix + ?` | 模态浮动 pane 打开 tldr 命令速查（双模式） |
 | `prefix + H` | 显示所有 tmux 快捷键 |
 | `prefix + R` | 重载配置 |
-| `prefix + c` | popup 中选择并打开配置文件 |
-| `prefix + f` | popup 中模糊选择当前窗口各 pane 的可见路径并复制 |
-| `prefix + y` | popup 打开 yazi（未安装则提示） |
+| `prefix + c` | 模态浮动 pane 中选择并编辑配置文件 |
+| `prefix + f` | 模态浮动 pane 中模糊选择当前窗口各 pane 的可见路径并复制（3.8a+；旧 server 用 popup） |
+| `prefix + y` | 模态浮动 pane 打开 yazi（未安装则提示） |
+
+以上四个工具在 server >= 3.8a 时使用模态浮动 pane，旧 server 保留 popup。外框统一单线蓝边，前缀直传，关闭后恢复原焦点、zoom 和布局。配置选择器的 Esc 由 fzf/Neovim 处理，编辑完成用 `:q` 退出，不会因 Esc 或外部点击直接丢失修改；Yazi 的 Esc 仍取消内部操作，`q` 退出；外部点击也不强制关闭，保护它启动的编辑器。
+
+### 路径选择器（`prefix + f`）
+
+server >= 3.8a 时使用居中的模态浮动 pane（80% × 70%，单线蓝边），输入过滤词后按 Enter 复制路径；Esc、Ctrl-C 或点击外部取消。打开期间前缀键直传选择器，不操作底层 pane；关闭后恢复原焦点、zoom 和平铺布局。旧 server 继续使用 popup。
 
 ### TLDR 命令速查（`prefix + ?`）
 
-顶部输入命令，下方显示查询结果；输入 `git stage` 这类多词命令会自动转换为对应的 `git-stage` 页面。进入结果后输入栏收起，让内容占满 popup；`a` / `i` 可随时清空并重新查询。
+顶部输入命令，下方显示查询结果；输入 `git stage` 这类多词命令会自动转换为对应的 `git-stage` 页面。进入结果后输入栏收起，让内容占满浮动 pane；`a` / `i` 可随时清空并重新查询。
 
 | 按键 | 输入栏 | 查询结果 |
 |------|--------|----------|
@@ -196,7 +203,7 @@ tmux 内 nvim 通过 OSC 52 + tmux passthrough 写入系统剪贴板（服务端
 | `Esc` | 退出 | 退出 |
 | `q` | 输入字符 | 退出 |
 
-首次使用会自动下载页面缓存，之后可运行 `tldr --update` 手动更新。fzf 选择器统一从 `scripts/fzf-common.sh` 读取 OneDark 配色与无留白布局；tmux 3.3+ 的 popup 外框统一为圆角蓝边。
+页面缓存由 tldr 客户端管理；首次初始化或需要刷新时运行 `tldr --update`。选择器不猜测客户端的缓存目录，也不在打开时强制更新。fzf 选择器统一从 `scripts/fzf-common.sh` 读取 OneDark 配色与无留白布局；tmux 3.8a+ 的浮动 pane 外框统一单线蓝边，3.3 至 3.8 的旧 popup 保持圆角蓝边。
 
 ### 状态栏提示
 

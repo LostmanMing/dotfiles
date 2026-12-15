@@ -1,3 +1,11 @@
+# Ctrl-Z 留给 tmux；必须在 ble.sh 捕获终端状态之前禁用挂起。
+if [[ $- == *i* ]]; then
+    [[ -t 0 ]] && stty susp undef
+    bind -m emacs-standard '"\C-z": ""'
+    bind -m vi-insert '"\C-z": ""'
+    bind -m vi-command '"\C-z": ""'
+fi
+
 # ── History ─────────────────────────────────────────
 export HISTSIZE=10000
 export HISTFILESIZE=20000

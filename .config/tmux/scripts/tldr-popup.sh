@@ -61,12 +61,6 @@ fi
 source "$dir/fzf-common.sh"
 fzf_require 0.59 "prefix+?" || exit 0
 
-cache_dir=${XDG_DATA_HOME:-$HOME/.local/share}/tldr/tldr
-if [ ! -d "$cache_dir/pages" ]; then
-    printf '首次使用，正在下载 tldr 页面缓存…\n'
-    tldr --update
-fi
-
 script=${BASH_SOURCE[0]}
 printf -v script_q '%q' "$script"
 

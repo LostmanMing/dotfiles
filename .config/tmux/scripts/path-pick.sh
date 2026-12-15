@@ -4,7 +4,7 @@ set -euo pipefail
 dir="${0%/*}"; [ "$dir" = "$0" ] && dir=.
 # shellcheck source=fzf-common.sh
 source "$dir/fzf-common.sh"
-fzf_require 0.59 "prefix+p" || exit 0
+fzf_require 0.59 "prefix+f" || exit 0
 command -v rg >/dev/null 2>&1 || {
     tmux display-message "rg not found"
     exit 1

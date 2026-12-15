@@ -15,6 +15,7 @@
 | tldr | `prefix + ?` 命令速查 | 首次运行需 `tldr --update` 下载页面缓存 |
 | yazi | `prefix + y` 浮窗文件管理器 | 可选；未安装时只显示提示，不影响其他功能。安装步骤见下 |
 | Git | 拉取仓库/插件 | Phase 1 克隆 dotfiles 需要；Phase 2 安装 TPM 插件时也需要 |
+| Python 3 | macOS 动画 burst | 旧 server 的状态栏和 choose-tree 动画使用标准库实现非阻塞锁与独立进程组，不需要安装 GNU setsid/flock |
 | TPM | 插件管理器 | 可选；只在需要 tmux-jump 等 TPM 插件时安装：`git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm`。基础 prefix/分屏/窗口配置不依赖 TPM |
 | 剪贴板工具 | 视终端而定 | 复制走**两条并行**的路：`set-clipboard on` 的 OSC 52，加上探到的本地工具（`pbcopy`/`wl-copy`/`xclip`/`clip.exe`）。终端支持 OSC 52 就不需要工具；**不支持的话就得靠 SSH X11 转发 + `xclip`**（实测有这样的机器） |
 
@@ -160,7 +161,7 @@ tldr --update
 1. **`status-interval` 最小 1s**（0.5 直接报 value is invalid），所以「靠 interval 换帧」的动画上限就是 1 帧/秒，观感卡；`refresh-client -S` 可以把重绘提到 ~10Hz。
 2. **`refresh-client -S` 会立即重新展开 format，但不会重跑 `#()`**（实测：10Hz -S 下 `date` 探针仍只按 interval 执行）。所以聚合脚本的节奏（2s）和动画刷新（100ms）互不拖累，但也意味着 **busy 计数不能放在脚本 stdout 里**——`#()` 输出按 interval 缓存，必须由脚本写选项、format 读选项渲染。附带效应：每次 -S 的状态栏重绘还会顺带重建当前窗口里可见的 mode（见第 5 条），choose-tree 的动画就挂在这条路上。
 3. **`#{A/count:frame,frame,…}` 是 3.8 的状态行原生动画**：每 count×100ms 换一帧（count 省略即 1）；**只要状态行里出现 A 修饰符，tmux 自己每 100ms 重绘**（3.8-rc2 隔离实测：10 帧/秒连转、4s 仅 ~1 jiffy CPU；`window-status-format` 里同样可用）。**但 man 限定它只出现在状态行和 `pane-border-format`**——`choose-tree -F` 和 fzf 都用不了，这是下面两处 picker 不能借它的原因。
-4. **busy burst 是短命进程 + flock，不是守护进程**：ai-status.sh 拉起时用 `setsid flock -n <每 server 一把>/ai-spin.sh`，一轮 ~2.5s 覆盖 2s 的 interval 后自己退出，期间每 0.8s 查 `@ai_busy` 归零提前收工。三个约束都不能省：
+4. **busy burst 是短命进程 + 非阻塞锁，不是守护进程**：Linux 用 `setsid flock -n <每 server 一把>/ai-spin.sh`；macOS 用 Python 3 的 `os.setsid()` 与 `fcntl.flock()`，Python 父进程在 burst 结束前持锁。一轮 ~2.5s 覆盖 2s 的 interval 后自己退出，期间每 0.8s 查 `@ai_busy` 归零提前收工。三个约束都不能省：
    - `setsid`：burst 必须脱离 `#()` job 的进程组，否则 job 结束被一并回收；
    - 三路重定向 `/dev/null`：burst 若继承 job 的输出管道，tmux 会一直认为该 `#()` 没跑完；
    - `flock -n`：每个客户端的 status-right 都会跑聚合脚本，没锁会起一堆 burst。
@@ -196,9 +197,11 @@ tldr --update
 
 ### 统一 fzf 层与 TLDR popup
 
+`prefix + c/f/y/?` 在 server >= 3.8a 时全部使用居中模态浮动 pane（`new-pane -O -K`），保持原尺寸、OneDark 内容色和原生单线蓝边（pane-border-lines 不支持 rounded）。`f/?` 加 `-D -C`，Esc/Ctrl-C/外部点击取消；`c/y` 不加 `-D/-C`，Esc 留给 fzf/Neovim/Yazi，防止应用或内嵌编辑器的未保存内容被强制关闭。关闭后恢复原 pane、zoom 和平铺布局。旧 server 保留 display-popup，AI 选择器仍用原有全屏 pane；验证必须使用私有 server，不能未经许可 source 活跃会话。
+
 `scripts/fzf-common.sh` 是四个 fzf 界面的共享层：统一版本检查、清空 `FZF_DEFAULT_OPTS`、零 margin 布局和 OneDark 配色。`config-pick.sh`、`path-pick.sh`、`tldr-popup.sh` 共享 popup 基线；`ai-pick.sh` 只共享版本/颜色，保留自己的满屏 `reverse-list` 布局。各工具的数据生成、键位和 preview 不要塞进公共文件。
 
-`scripts/tldr-popup.sh` 在 `prefix + ?` 的 popup 里运行单个 fzf。输入时所有字符键都必须可录入；Enter 用 `reload-sync` 调脚本自己的 `--render` 模式刷新结果并隐藏输入栏。结果中 `j/k`、`g/G`、半页/整页移动，`a/i` 清空并恢复输入，`q/Esc` 退出；`[`/`]` 调 `--jump` 重新计算上一/下一空行的 `pos(N)`，不要改回依赖 fzf 临时搜索状态的写法。`y` 调 `--copy` 复制当前完整逻辑行到 tmux buffer/OSC52 和可用的本地剪贴板工具。
+`scripts/tldr-popup.sh` 在 `prefix + ?` 的模态浮动 pane（旧 server 为 popup）里运行单个 fzf。缓存由客户端管理，脚本不猜测内部目录、不在打开时调用 `tldr --update`；首次初始化或手动刷新用 `tldr --update`。输入时所有字符键都必须可录入；Enter 用 `reload-sync` 调脚本自己的 `--render` 模式刷新结果并隐藏输入栏。结果中 `j/k`、`g/G`、半页/整页移动，`a/i` 清空并恢复输入，`q/Esc` 退出；`[`/`]` 调 `--jump` 重新计算上一/下一空行的 `pos(N)`，不要改回依赖 fzf 临时搜索状态的写法。`y` 调 `--copy` 复制当前完整逻辑行到 tmux buffer/OSC52 和可用的本地剪贴板工具。
 
 模式切换必须配套 `unbind`/`rebind`；否则输入栏里的 `j/k/a/i/q/y` 会被当作浏览键。查询只经 fzf `{q}` 作为单参数传给 renderer，renderer 再把空格规范化为连字符（`git stage` → `git-stage`），禁止用 `eval` 拼接用户输入。
 

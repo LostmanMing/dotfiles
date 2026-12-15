@@ -58,6 +58,8 @@ bash ~/.claude/setup.sh deepseek    # 输入 API Key
 
 本仓库只保存个人追加配置，不全量覆盖。使用时**追加**到本地已有配置。
 
+Ctrl-Z 固定留给 tmux 前缀：所有交互 Shell rc 都禁用 TTY suspend 和行编辑器的 Ctrl-Z，Bash 必须在加载 ble.sh 前设置 `stty susp undef`；ble.sh 各编辑模式绑定 nop，Neovim 各模式绑定 Nop。不要忽略整个 SIGTSTP 或关闭作业控制，显式 suspend/fg/bg 仍保留；不要修改 tmux 的 C-z 前缀来规避冲突。
+
 ### 依赖
 
 Ubuntu/Debian：

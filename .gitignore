@@ -1,4 +1,5 @@
 .claude/
+.qoder/
 *.o
 **/bin/*
 __pycache__/

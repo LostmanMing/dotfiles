@@ -131,7 +131,21 @@ if [ "${busy:-0}" -gt 0 ]; then
     fi
     if [ "$need" = 1 ]; then
         lock="${TMPDIR:-/tmp}/tmux-ai-spin.$(printf '%s' "${TMUX:-}" | tr -c 'A-Za-z0-9' '_').lock"
-        setsid flock -n "$lock" "$dir/ai-spin.sh" >/dev/null 2>&1 < /dev/null &
+        # macOS 没有 setsid/flock，Python 保持非阻塞锁并让 burst 脱离状态栏 job。
+        case "$OSTYPE" in
+            darwin*)
+                python3 -c 'import fcntl, os, subprocess, sys
+os.setsid()
+with open(sys.argv[1], "a") as lock:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(0)
+    sys.exit(subprocess.call([sys.argv[2]]))
+' "$lock" "$dir/ai-spin.sh" >/dev/null 2>&1 < /dev/null &
+                ;;
+            *) setsid flock -n "$lock" "$dir/ai-spin.sh" >/dev/null 2>&1 < /dev/null & ;;
+        esac
     fi
 fi
 

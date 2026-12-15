@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 # config-pick.sh —— prefix + c 的配置文件选择器。
-# 浮窗（display-popup）里 fzf 列出常用配置文件：j/k 上下移动、回车用 nvim
-# 打开（nvim 仍在该浮窗内，退出后浮窗自动消失）、Esc 取消。
-# 运行在 tmux display-popup 中；外框样式由 tmux.conf 统一设置，内部 fzf 样式来自
-# fzf-common.sh。键位仍由本脚本管理：j/k 移动，a 搜索，Enter 用 nvim 打开。
+# Esc 由 fzf/Neovim 自己处理，不用于强制关闭浮动 pane。
 set -u
 
 dir="${0%/*}"; [ "$dir" = "$0" ] && dir=.

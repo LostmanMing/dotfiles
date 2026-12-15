@@ -17,7 +17,7 @@ argument-hint: <要开发、安装或排查的 dotfiles 功能>
 
 ## 路由到子 skill
 
-模块任务开始实现前，必须通过 `Skill` 工具激活相应子 skill；不要只口头引用：
+模块任务开始实现前，已注册的子 skill 必须通过 `Skill` 工具激活；若当前会话未注册，读取仓库内对应 `SKILL.md` 和所需 references 并执行其约束，不猜测工具可调用的 skill 名称：
 
 - 空机器、clone 后激活、基础 tmux/Neovim 软链、tmux prefix 未生效、复用 `~/dotfiles-nvim`、子模块 SSH 卡住 → `bootstrap-dotfiles`
 - Neovim、Lua、插件、LSP、DAP、keymap、`.config/nvim/**`、`/root/dotfiles-nvim/**` → `develop-neovim`

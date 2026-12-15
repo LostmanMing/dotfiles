@@ -155,3 +155,11 @@ command -v starship >/dev/null && eval "$(starship init zsh)"
 # Claude Code（未配置 .claude 的机器跳过）
 [[ -f ~/.claude/integration.sh ]] && source ~/.claude/integration.sh
 [[ -f ~/.claude/integration-providers.sh ]] && source ~/.claude/integration-providers.sh
+
+# Ctrl-Z 留给 tmux，不触发终端或行编辑器挂起。
+if [[ -o interactive ]]; then
+    [[ -t 0 ]] && stty susp undef
+    bindkey -M emacs '^Z' undefined-key
+    bindkey -M viins '^Z' undefined-key
+    bindkey -M vicmd '^Z' undefined-key
+fi
