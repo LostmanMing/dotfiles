@@ -89,6 +89,21 @@ if [ "${1:-}" = --rows ]; then
     render_rows "$2" "${3:-}"
     exit 0
 fi
+if [ "${1:-}" = --move ]; then
+    awk -F'\t' -v direction="$3" -v id="${4:-}" '
+      { kinds[NR] = $1; if ($3 == id) current = NR }
+      END {
+        if (current) {
+          step = direction == "next" ? 1 : -1
+          for (i = current + step; i > 0 && i <= NR; i += step) {
+            if (kinds[i] == "pane") { printf "pos(%d)\n", i; exit }
+          }
+        }
+        print "ignore"
+      }
+    ' "$2/rows"
+    exit 0
+fi
 if [ "${1:-}" = --tree ]; then
     state=$2 action=$3 id=${4:-} path=${5:-} query=${6:-}
     if [ "$action" = select ] && [[ "$id" == %* ]]; then
@@ -169,14 +184,16 @@ if command -v curl >/dev/null 2>&1 && fzf --help 2>/dev/null | grep -q -- '--id-
 fi
 
 vim_keys='j,k,g,G,h,l,a,i,/,q'
-hint_normal='j/k 移动 · h/l 切换展开 · / 搜索 · Enter 跳转 · q 退出'
+hint_normal='j/k Agent · C-j/k 逐行 · h/l 展开 · / 搜索 · Enter 跳转 · q 退出'
 hint_insert='Esc 回浏览 · Enter 跳转'
 to_insert="execute-silent(touch $insert_q)+show-input+unbind($vim_keys)+change-header($hint_insert)"
 sel=$(fzf "${FZF_THEME[@]}" ${live_args[@]+"${live_args[@]}"} \
     --ansi --disabled --no-sort --delimiter=$'\t' --with-nth=4 \
     --layout=reverse-list --header-first --info=inline --no-separator --no-input \
     --prompt='搜索 ' --header="$hint_normal" \
-    --bind='j:down,k:up,g:first,G:last' \
+    --bind="j:transform($script_q --move $state_q next {3})" \
+    --bind="k:transform($script_q --move $state_q prev {3})" \
+    --bind='ctrl-j:down,ctrl-k:up,g:first,G:last' \
     --bind="a:$to_insert" --bind="i:$to_insert" --bind="/:$to_insert" \
     --bind="change:reload-sync($script_q --rows $state_q {q})" \
     --bind="h:transform($script_q --tree $state_q toggle {3} {2})" \

@@ -176,7 +176,7 @@ tldr --update
 
 **为什么不用 hooks**：hook 有已证实的覆盖漏洞——按 `Esc` 打断、拒绝提问、关掉权限弹窗，这几种都不触发任何事件，状态会永久卡在 `⚑`。`sessions/*.json` 是 Claude UI 状态的镜像，没有事件缺口。
 
-**AI 选择器的目录树与模态 pane**：3.8a+ 的 `prefix+a` 使用 90% × 80% 模态浮动 pane（`-O -K -C`，不加 `-D`，Esc 留给搜索模式），旧 server 保留满屏 split。目录按真实 cwd 建树并合并连续单分支；同目录内按状态/窗口活动排序，Agent 行保留会话位置、pane ID 和摘要。h/l 都切换收起/展开（Agent 行切换所在目录），目录 Enter 切换，Agent Enter 跳转；搜索只过滤 Agent，保留父路径且临时忽略收起状态。第 3 列为稳定行 ID（Agent 的 %pane_id 或目录的 dir:<path>）。
+**AI 选择器的目录树与模态 pane**：3.8a+ 的 `prefix+a` 使用 90% × 80% 模态浮动 pane（`-O -K -C`，不加 `-D`，Esc 留给搜索模式），旧 server 保留满屏 split。目录按真实 cwd 建树并合并连续单分支；同目录内按状态/窗口活动排序，Agent 行保留会话位置、pane ID 和摘要。j/k 仅在可见 Agent 行之间移动，Ctrl-j/Ctrl-k 逐行移动包含目录；h/l 都切换收起/展开（Agent 行切换所在目录），目录 Enter 切换，Agent Enter 跳转；搜索只过滤 Agent，保留父路径且临时忽略收起状态。第 3 列为稳定行 ID（Agent 的 %pane_id 或目录的 dir:<path>）。
 
 `new-pane -e` 不展开 format，入口通过 run-shell 与 q 转义传递调用 client；选择器退出前清理刷新进程和私有目录，再以目标 pane 为上下文执行同步 run-shell，先关闭自身、再切换指定 client 和目标窗口/pane。不能改成异步 run-shell，否则自身会先自然退出，kill-pane 报找不到目标；后续 tmux 命令显式指定 socket、不继承已删除 picker 的 TMUX/TMUX_PANE。不得把摘要拼进 Shell 或改写真实 Agent 的 pane_title。
 

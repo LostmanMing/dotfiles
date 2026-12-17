@@ -163,6 +163,15 @@ if command -v fzf >/dev/null 2>&1; then
     assert_equal tree-leaf-toggle-parent $'dir:/projects\ndir:/projects/api\ndir:/projects/web\n%24' "$(cut -f3 "$tree_state/rows")"
     "$config_dir/scripts/ai-pick.sh" --tree "$tree_state" toggle dir:/projects/api /projects/api > "$tree_state/action"
     assert_equal tree-parent-toggle-reopens "$tree_ids" "$(cut -f3 "$tree_state/rows")"
+    assert_equal tree-next-from-root 'pos(3)' "$("$config_dir/scripts/ai-pick.sh" --move "$tree_state" next dir:/projects)"
+    assert_equal tree-next-skips-directory 'pos(6)' "$("$config_dir/scripts/ai-pick.sh" --move "$tree_state" next %22)"
+    assert_equal tree-prev-skips-directory 'pos(4)' "$("$config_dir/scripts/ai-pick.sh" --move "$tree_state" prev %23)"
+    assert_equal tree-first-agent-boundary ignore "$("$config_dir/scripts/ai-pick.sh" --move "$tree_state" prev %21)"
+    assert_equal tree-last-agent-boundary ignore "$("$config_dir/scripts/ai-pick.sh" --move "$tree_state" next %24)"
+    "$config_dir/scripts/ai-pick.sh" --tree "$tree_state" toggle dir:/projects/api /projects/api > "$tree_state/action"
+    assert_equal tree-next-skips-collapsed-agents 'pos(4)' "$("$config_dir/scripts/ai-pick.sh" --move "$tree_state" next dir:/projects)"
+    "$config_dir/scripts/ai-pick.sh" --tree "$tree_state" toggle dir:/projects /projects > "$tree_state/action"
+    assert_equal tree-no-visible-agents ignore "$("$config_dir/scripts/ai-pick.sh" --move "$tree_state" next dir:/projects)"
     assert_equal tree-leaf-enter accept "$("$config_dir/scripts/ai-pick.sh" --tree "$tree_state" select %21 /projects/api)"
 fi
 
