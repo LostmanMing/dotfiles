@@ -10,7 +10,7 @@
 
 | 软件 | 用途 | 备注 |
 |------|------|------|
-| tmux 3.8 | 终端复用器 | **统一版本**，从 `release_3.8` 分支构建（见下）。配置仍带旧版本条件保护：旧 server 可继续使用，但 popup 外框保持方角 |
+| tmux >= 3.8a | 终端复用器 | **最低版本**，默认从官方 `3.8a` tag 源码编译（见下）。保留旧 server 配置保护，但安装与激活检查不再接受 3.8/3.8-rc 或更旧版本 |
 | fzf >= 0.59 | popup/选择器界面 | Ubuntu 22.04 apt 的 0.29 太旧，安装步骤见下 |
 | tldr | `prefix + ?` 命令速查 | 首次运行需 `tldr --update` 下载页面缓存 |
 | yazi | `prefix + y` 浮窗文件管理器 | 可选；未安装时只显示提示，不影响其他功能。安装步骤见下 |
@@ -26,19 +26,18 @@
 | tmux-jump | `ruby` | 跳转脚本用 ruby 运行，PATH 里必须有 `ruby` |
 | vim-tmux-navigator | Neovim | nvim 侧装 `christoomey/vim-tmux-navigator`；tmux 侧是 tmux.conf 原生绑定，不依赖 TPM |
 
-### Ubuntu 22.04 统一安装 tmux 3.8
+### 基础环境安装（tmux 最低 3.8a）
 
-Ubuntu 22.04 apt 只有 3.2a（不要用）。**统一使用 3.8**：3.8 尚未出 release 包，从 `release_3.8` 分支构建（当前分支自报 `3.8-rc2`）；分支是滑动目标，要可复现就 clone 后记下 commit（`git -C /tmp/tmux-3.8 rev-parse HEAD`）。安装到版本化目录，不覆盖 `/usr/bin/tmux`：
+Ubuntu 22.04 apt 的 tmux 3.2a 不满足要求。统一使用 bootstrap 的源码安装脚本，默认从官方 `3.8a` tag 构建 tmux，并同时准备 Neovim 最小环境。源码、构建缓存和安装产物保留在仓库 `tmp_build/`（Git 忽略），可执行文件链接到 `/usr/local/bin`；不覆盖已有系统文件或无关链接。
 
 ```bash
-apt-get install -y build-essential autoconf automake libevent-dev libncurses-dev bison pkg-config
-git clone --depth 1 --branch release_3.8 https://github.com/tmux/tmux.git /tmp/tmux-3.8
-mkdir -p ~/.local/opt/tmux-3.8
-(cd /tmp/tmux-3.8 && sh autogen.sh && ./configure --prefix="$HOME/.local/opt/tmux-3.8" && make -j2 && make install)
-ln -sfn ~/.local/opt/tmux-3.8/bin/tmux ~/.local/bin/tmux
+bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --check
+bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --apply
+# 环境恢复时仅重建可执行文件链接，不重新编译。
+bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --link-only
 ```
 
-新版 client 可连接现有旧 server，但 `tmux -V` 只显示 client 版本；服务端版本用 `tmux display-message -p '#{version}'`。不要为了升级强杀仍有工作的 server：现有会话全部自然结束后，下次启动会自动使用 3.8。
+新版 client 可连接现有旧 server，但 `tmux -V` 只显示 client 版本；服务端版本用 `tmux display-message -p '#{version}'`。不要为了升级强杀仍有工作的 server：现有会话全部自然结束后，下次启动会使用新 binary；`--source-active-tmux` 也要求 server >= 3.8a。
 
 - **ruby**: `apt install ruby` / `brew install ruby`
 
@@ -90,7 +89,7 @@ tldr --update
 
 | 依赖 | 下限 | 卡在哪个特性 | 不满足会怎样 |
 |------|------|------------|------------|
-| tmux | **3.8**（统一版本，release_3.8 构建） | `popup-border-lines rounded`、`popup-style`、`popup-border-style`、状态栏原生动画帧 `#{A/…}`（旧版退化为 burst 驱动，见动态帧一节）；旧版本兼容由服务端版本条件保护。3.8 没有 `passthrough` 选项（`tmux.conf` 有记） | 旧 server（3.2a 等）功能可用，但 popup 外框仍是方角且不能统一着色，动画走外部 burst |
+| tmux | **3.8a**（最低版本，官方 tag 源码构建） | `popup-border-lines rounded`、`popup-style`、`popup-border-style`、状态栏原生动画帧 `#{A/…}`（旧版退化为 burst 驱动，见动态帧一节）；旧版本兼容由服务端版本条件保护。3.8 没有 `passthrough` 选项（`tmux.conf` 有记） | 旧 server（3.2a 等）功能可用，但 popup 外框仍是方角且不能统一着色，动画走外部 burst |
 | `tmux-256color` terminfo | 可选 | `default-terminal` 优先用它（有 `Smulx` undercurl 和斜体）；`if-shell` 探不到会自动退回 `xterm-256color` | 只是失去 undercurl / 斜体，其余照常 |
 | fzf | **0.59**（实测装的是 0.74.2） | `--no-input` / `show-input` / `hide-input` —— `prefix+a` 与 `prefix+?` 的 vim 双模式。另外还要 `rebind`（0.30 引入）和 `change-header`（0.40 引入），都被 0.59 覆盖 | fzf 吐一句参数错误就退出、pane/popup 瞬间关掉，等于静默失败；两个脚本都有显式版本检查 |
 | Claude Code | 实测 2.1.161 / 2.1.220 可用。`claude agents` 子命令的下限是 2.1.139，`sessions/*.json` 是它的后端，**推测**同批引入，未实测更早版本 | `~/.claude/sessions/<pid>.json` 的 `status` / `procStart` / `cwd` / `kind` 字段。**`kind` 缺失的记录会被整条丢弃**（照抄 Claude 自己的行为），所以更早版本若不写 `kind` 就全都不认 | Claude 的 pane 永远没图标，qodercli 不受影响 |
@@ -177,7 +176,9 @@ tldr --update
 
 **为什么不用 hooks**：hook 有已证实的覆盖漏洞——按 `Esc` 打断、拒绝提问、关掉权限弹窗，这几种都不触发任何事件，状态会永久卡在 `⚑`。`sessions/*.json` 是 Claude UI 状态的镜像，没有事件缺口。
 
-**为什么 AI 选择器仍不用 `display-popup`**：它设计成和 `choose-tree -Z` 一样的无边框满屏界面，并且需要直接切换当前 client。`split-window -f` + `resize-pane -Z` 退出后会自然恢复原布局，也无需处理 popup 拆除与 client 切换竞态；因此即使 tmux 升到 3.3+ 也保留这套结构。
+**AI 选择器的目录树与模态 pane**：3.8a+ 的 `prefix+a` 使用 90% × 80% 模态浮动 pane（`-O -K -C`，不加 `-D`，Esc 留给搜索模式），旧 server 保留满屏 split。目录按真实 cwd 建树并合并连续单分支；同目录内按状态/窗口活动排序，Agent 行保留会话位置、pane ID 和摘要。h/l 都切换收起/展开（Agent 行切换所在目录），目录 Enter 切换，Agent Enter 跳转；搜索只过滤 Agent，保留父路径且临时忽略收起状态。第 3 列为稳定行 ID（Agent 的 %pane_id 或目录的 dir:<path>）。
+
+`new-pane -e` 不展开 format，入口通过 run-shell 与 q 转义传递调用 client；选择器退出前清理刷新进程和私有目录，再以目标 pane 为上下文执行同步 run-shell，先关闭自身、再切换指定 client 和目标窗口/pane。不能改成异步 run-shell，否则自身会先自然退出，kill-pane 报找不到目标；后续 tmux 命令显式指定 socket、不继承已删除 picker 的 TMUX/TMUX_PANE。不得把摘要拼进 Shell 或改写真实 Agent 的 pane_title。
 
 **选择器的 vim 双模式**（两个坑都实测过）：
 
@@ -187,7 +188,7 @@ tldr --update
 
 ### 3.8 适配（2026-09）与配置侧决策
 
-本仓库统一到 tmux 3.8（`release_3.8` 构建，rc 期自报 `3.8-rc2`）后做的取舍，改相关部分前先看：
+以下取舍源自此前 tmux 3.8-rc2 的隔离验证；当前安装与激活最低要求为 3.8a，改相关部分前先看：
 
 - 状态行动画切到原生 `#{A/…}`，旧版分支经 `if-shell` 保留——**所有机器重启完之前两份 format 都要在**，不能只删旧分支
 - `theme terminal`（3.8+ 才有）：3.8 默认探测终端明暗并启用内置主题，会改变未显式配色的部件（copy-mode 选择、消息行、菜单）；整套 AtomOneDark 是钉死的，terminal = 与旧版观感一致。想试新主题改成 detect
@@ -197,9 +198,9 @@ tldr --update
 
 ### 统一 fzf 层与 TLDR popup
 
-`prefix + c/f/y/?` 在 server >= 3.8a 时全部使用居中模态浮动 pane（`new-pane -O -K`），保持原尺寸、OneDark 内容色和原生单线蓝边（pane-border-lines 不支持 rounded）。`f/?` 加 `-D -C`，Esc/Ctrl-C/外部点击取消；`c/y` 不加 `-D/-C`，Esc 留给 fzf/Neovim/Yazi，防止应用或内嵌编辑器的未保存内容被强制关闭。关闭后恢复原 pane、zoom 和平铺布局。旧 server 保留 display-popup，AI 选择器仍用原有全屏 pane；验证必须使用私有 server，不能未经许可 source 活跃会话。
+`prefix + c/f/y/?` 在 server >= 3.8a 时全部使用居中模态浮动 pane（`new-pane -O -K`），保持原尺寸、OneDark 内容色和原生单线蓝边（pane-border-lines 不支持 rounded）。`f/?` 加 `-D -C`，Esc/Ctrl-C/外部点击取消；`c/y` 不加 `-D/-C`，Esc 留给 fzf/Neovim/Yazi，防止应用或内嵌编辑器的未保存内容被强制关闭。关闭后恢复原 pane、zoom 和平铺布局。旧 server 保留 display-popup，AI 选择器的模态入口和目录树见上节；验证必须使用私有 server，不能未经许可 source 活跃会话。
 
-`scripts/fzf-common.sh` 是四个 fzf 界面的共享层：统一版本检查、清空 `FZF_DEFAULT_OPTS`、零 margin 布局和 OneDark 配色。`config-pick.sh`、`path-pick.sh`、`tldr-popup.sh` 共享 popup 基线；`ai-pick.sh` 只共享版本/颜色，保留自己的满屏 `reverse-list` 布局。各工具的数据生成、键位和 preview 不要塞进公共文件。
+`scripts/fzf-common.sh` 是四个 fzf 界面的共享层：统一版本检查、清空 `FZF_DEFAULT_OPTS`、零 margin 布局和 OneDark 配色。`config-pick.sh`、`path-pick.sh`、`tldr-popup.sh` 共享 popup 基线；`ai-pick.sh` 只共享版本/颜色，保留自己的目录树、只读预览和 `reverse-list` 布局。各工具的数据生成、键位和 preview 不要塞进公共文件。
 
 `scripts/tldr-popup.sh` 在 `prefix + ?` 的模态浮动 pane（旧 server 为 popup）里运行单个 fzf。缓存由客户端管理，脚本不猜测内部目录、不在打开时调用 `tldr --update`；首次初始化或手动刷新用 `tldr --update`。输入时所有字符键都必须可录入；Enter 用 `reload-sync` 调脚本自己的 `--render` 模式刷新结果并隐藏输入栏。结果中 `j/k`、`g/G`、半页/整页移动，`a/i` 清空并恢复输入，`q/Esc` 退出；`[`/`]` 调 `--jump` 重新计算上一/下一空行的 `pos(N)`，不要改回依赖 fzf 临时搜索状态的写法。`y` 调 `--copy` 复制当前完整逻辑行到 tmux buffer/OSC52 和可用的本地剪贴板工具。
 

@@ -54,6 +54,23 @@ bash -n "$BOOTSTRAP"
 bash -n "$0"
 pass "shell syntax"
 
+mkdir "$TMP/version-bin"
+cat > "$TMP/version-bin/tmux" <<'EOF'
+#!/usr/bin/env bash
+printf 'tmux %s\n' "$TEST_TMUX_VERSION"
+EOF
+chmod +x "$TMP/version-bin/tmux"
+for version in 3.2a 3.7c 3.8 3.8-rc2 3.8a-rc1; do
+    if TEST_TMUX_VERSION="$version" HOME="$TMP" TMUX= PATH="$TMP/version-bin:$PATH" bash "$BOOTSTRAP" --check > "$TMP/version-$version.out" 2>&1; then
+        fail "tmux $version below 3.8a was accepted"
+    fi
+    grep -Fq 'require >= 3.8a' "$TMP/version-$version.out" || fail "tmux minimum failure was unclear"
+done
+for version in 3.8a 3.8b 3.9 3.10; do
+    TEST_TMUX_VERSION="$version" HOME="$TMP" TMUX= PATH="$TMP/version-bin:$PATH" bash "$BOOTSTRAP" --check > "$TMP/version-$version.out" || fail "tmux $version was rejected"
+done
+pass "tmux minimum includes the a suffix and rejects prereleases"
+
 if HOME= TMUX= "$BOOTSTRAP" --check >"$TMP/invalid-home.out" 2>&1; then
     fail "empty HOME was accepted"
 fi
@@ -156,4 +173,6 @@ pass "explicit authorization sources active tmux with prefix=C-z"
 
 [[ ! -e "$MAIN_HOME/.local/share/nvim" ]] || fail "verification created Neovim plugin data"
 pass "bootstrap never launches configured Neovim"
+
+bash "$SCRIPT_DIR/verify-install.sh"
 printf 'OK bootstrap-dotfiles verification passed\n'

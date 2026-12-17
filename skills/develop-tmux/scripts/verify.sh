@@ -114,10 +114,11 @@ assert_binding R source-file
 assert_binding c config-pick.sh
 assert_binding f path-pick.sh
 if [ "$(tx display-message -p '#{>=:#{version},3.8a}')" = 1 ]; then
-    for key in c f y '?'; do
+    for key in a c f y '?'; do
         assert_binding "$key" 'new-pane -'
     done
 else
+    assert_binding a split-window
     for key in c f y '?'; do
         assert_binding "$key" display-popup
     done
@@ -136,6 +137,33 @@ assert_equal terminal-features-custom-count 1 "$feature_count"
 
 if [ "$(tx display-message -p '#{&&:#{>=:#{version},3.3},#{<:#{version},3.8a}}')" = 1 ]; then
     assert_equal popup-border-lines rounded "$(tx show-options -gv popup-border-lines)"
+fi
+
+if command -v fzf >/dev/null 2>&1; then
+    tree_state="$tmp/tree"
+    mkdir "$tree_state"
+    : > "$tree_state/collapsed"
+    printf '%s\n' \
+        $'wait\t%21\twork\t\twork:1.1\t1\t/projects/api\t权限确认' \
+        $'busy\t%22\tdev\t\tdev:1.2\t2\t/projects/api\t修改鉴权' \
+        $'idle\t%23\twork\t\twork:2.1\t3\t/projects/api/src\t测试完成' \
+        $'busy\t%24\tweb\t\tweb:1.1\t4\t/projects/web\t前端任务' > "$tree_state/panes"
+    "$config_dir/scripts/ai-pick.sh" --rows "$tree_state" > "$tree_state/rows"
+    tree_ids=$(cut -f3 "$tree_state/rows")
+    assert_equal tree-directory-and-agent-order $'dir:/projects\ndir:/projects/api\n%21\n%22\ndir:/projects/api/src\n%23\ndir:/projects/web\n%24' "$tree_ids"
+    "$config_dir/scripts/ai-pick.sh" --tree "$tree_state" toggle dir:/projects/api /projects/api > "$tree_state/action"
+    assert_equal tree-collapsed-ids $'dir:/projects\ndir:/projects/api\ndir:/projects/web\n%24' "$(cut -f3 "$tree_state/rows")"
+    "$config_dir/scripts/ai-pick.sh" --rows "$tree_state" '测试完成' > "$tree_state/search"
+    assert_equal tree-search-retains-parents $'dir:/projects\ndir:/projects/api\ndir:/projects/api/src\n%23' "$(cut -f3 "$tree_state/search")"
+    "$config_dir/scripts/ai-pick.sh" --rows "$tree_state" 'no-such-agent' > "$tree_state/search"
+    assert_equal tree-empty-search "" "$(<"$tree_state/search")"
+    "$config_dir/scripts/ai-pick.sh" --tree "$tree_state" toggle dir:/projects/api /projects/api > "$tree_state/action"
+    assert_equal tree-reexpanded-ids "$tree_ids" "$(cut -f3 "$tree_state/rows")"
+    "$config_dir/scripts/ai-pick.sh" --tree "$tree_state" toggle %21 /projects/api > "$tree_state/action"
+    assert_equal tree-leaf-toggle-parent $'dir:/projects\ndir:/projects/api\ndir:/projects/web\n%24' "$(cut -f3 "$tree_state/rows")"
+    "$config_dir/scripts/ai-pick.sh" --tree "$tree_state" toggle dir:/projects/api /projects/api > "$tree_state/action"
+    assert_equal tree-parent-toggle-reopens "$tree_ids" "$(cut -f3 "$tree_state/rows")"
+    assert_equal tree-leaf-enter accept "$("$config_dir/scripts/ai-pick.sh" --tree "$tree_state" select %21 /projects/api)"
 fi
 
 for tool in fzf tldr nvim rg yazi ruby; do

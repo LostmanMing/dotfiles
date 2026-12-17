@@ -8,7 +8,7 @@
 
 空机器初始化、clone 后激活、tmux prefix 未生效、复用 `~/dotfiles-nvim` 或子模块 SSH 卡住时，统一使用 `/bootstrap-dotfiles`。不要从 `git clone --recurse-submodules` 或 blanket recursive submodule update 开始，也不要手写 `ln -sfn` 覆盖已有配置。
 
-该 skill 先运行只读 `--check`，确认最少的 Git、tmux（最低 3.2a；统一安装 3.8）、Neovim >= 0.12 和链接碰撞，再用 bundled script 安全激活。tmux 会先在私有 socket 验证；只有用户明确许可时才 source 当前 server，且不会 kill/restart。Neovim 优先复用有效的 `~/dotfiles-nvim`，否则只初始化 pinned `.config/nvim` 子模块，不启动配置或插件安装。
+该 skill 先运行 `scripts/install.sh --check`，确认最少的 Git、tmux、Neovim >= 0.13 和链接碰撞；获准安装后直接调用 `install.sh --apply` 完成依赖安装与安全激活，不让 Agent 重写安装流程。macOS/Debian/Ubuntu 都从官方 Git 发布 tag 编译 tmux 3.8a 与 Neovim 0.13.0，Homebrew/apt 只安装编译依赖。源码、构建缓存和版本化安装保留在仓库内被 Git 忽略的 `tmp_build/` 目录，可执行文件链接到 `/usr/local/bin`；`install.sh --link-only` 可直接恢复链接，不重新编译、不激活配置。升级用 `TMUX_VERSION`/`NVIM_VERSION` 指定 tag；仅更新脚本管理的二进制链接，拒绝覆盖无关系统文件，不改 rc、不装可选组件。已有依赖时可仅运行 `bootstrap.sh --apply`（tmux 最低 3.8a，3.8/3.8-rc 不满足）。tmux 会先在私有 socket 验证；只有用户明确许可时才 source 当前 server，且不会 kill/restart。Neovim 优先复用有效的 `~/dotfiles-nvim`，否则只初始化 pinned `.config/nvim` 子模块，不启动配置或插件安装。
 
 Claude、TPM、fzf/tldr、ruby、yazi、shell 美化、DAP 和 macOS 组件都属于后续阶段，按需一个个装。公共只读 submodule URL 默认用 HTTPS；需要 push 权限时只改对应工作树的本地 remote/config，不修改全局 Git config。
 

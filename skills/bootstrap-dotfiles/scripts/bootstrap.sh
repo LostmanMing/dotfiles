@@ -72,15 +72,20 @@ canonical_dir() {
 }
 
 check_version() {
-    local label=$1 value=$2 minimum_major=$3 minimum_minor=$4
-    if [[ "$value" =~ ([0-9]+)\.([0-9]+) ]]; then
-        local major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]}
-        if (( major > minimum_major || (major == minimum_major && minor >= minimum_minor) )); then
+    local label=$1 value=$2 minimum_major=$3 minimum_minor=$4 minimum_suffix=${5:-}
+    if [[ "$value" =~ ([0-9]+)\.([0-9]+)([a-z]*) ]]; then
+        local major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} suffix=${BASH_REMATCH[3]}
+        if (( major > minimum_major || (major == minimum_major && minor > minimum_minor) )) || {
+            (( major == minimum_major && minor == minimum_minor )) && {
+                [[ -z "$minimum_suffix" || "$suffix" > "$minimum_suffix" ]] ||
+                    [[ "$suffix" == "$minimum_suffix" && "$value" != *"$major.$minor$suffix-"* ]]
+            }
+        }; then
             ok "$label $value"
             return 0
         fi
     fi
-    fail "$label $value is too old; require >= ${minimum_major}.${minimum_minor}"
+    fail "$label $value is too old; require >= ${minimum_major}.${minimum_minor}${minimum_suffix}"
     return 1
 }
 
@@ -252,6 +257,7 @@ source_active_tmux() {
         fail "TMUX does not identify a reachable active server"
         return 1
     fi
+    check_version "active tmux server" "$(tmux display-message -p '#{version}')" 3 8 a || return 1
     if ! tmux source-file "$TMUX_CONFIG"; then
         fail "could not source the active tmux server"
         return 1
@@ -274,17 +280,17 @@ if ! command -v git >/dev/null 2>&1; then
     fail "git is required"
 fi
 if ! command -v tmux >/dev/null 2>&1; then
-    fail "tmux >= 3.2 is required"
+    fail "tmux >= 3.8a is required"
 else
     tmux_output=$(tmux -V 2>/dev/null || true)
-    check_version tmux "$tmux_output" 3 2 || true
+    check_version tmux "$tmux_output" 3 8 a || true
 fi
 if ! command -v nvim >/dev/null 2>&1; then
-    fail "Neovim >= 0.12 is required"
+    fail "Neovim >= 0.13 is required"
 else
     nvim_output=$(nvim --version 2>/dev/null || true)
     nvim_first_line=${nvim_output%%$'\n'*}
-    check_version Neovim "$nvim_first_line" 0 12 || true
+    check_version Neovim "$nvim_first_line" 0 13 || true
 fi
 if ! command -v rg >/dev/null 2>&1; then
     warn "ripgrep is not installed; base activation can continue, but Neovim search will be limited"

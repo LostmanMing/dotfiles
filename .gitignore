@@ -1,5 +1,6 @@
 .claude/
 .qoder/
+/tmp_build/
 *.o
 **/bin/*
 __pycache__/

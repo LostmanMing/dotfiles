@@ -21,7 +21,7 @@ This base step does not need TPM, fzf, tldr, ruby, or yazi. Without them, `prefi
 command -v ruby || echo "tmux-jump 需要 ruby"
 ```
 
-`prefix + c/f/?/a` requires `fzf >= 0.59`; `prefix + ?` also needs `tldr --update`, and `prefix + y` needs yazi. tmux 统一使用 **3.8**（从 `release_3.8` 分支构建，步骤见 `AGENTS.md`）。See `AGENTS.md` for the full dependency list and Ubuntu 22.04 tmux/fzf installation details.
+`prefix + c/f/?/a` requires `fzf >= 0.59`; `prefix + ?` also needs `tldr --update`, and `prefix + y` needs yazi. tmux 最低 **3.8a**（官方 tag 源码编译，保留在仓库 `tmp_build/`；脚本入口见 `AGENTS.md`）。See `AGENTS.md` for the full dependency list and Ubuntu 22.04 tmux/fzf installation details.
 
 > Reload later configuration changes with `tmux source-file ~/.config/tmux/tmux.conf` after user approval.
 
@@ -93,7 +93,7 @@ tmux 内 nvim 通过 OSC 52 + tmux passthrough 写入系统剪贴板（服务端
 1. **窗口名旁** —— 只反映**当前会话**，且取窗口的**活动 pane**；分屏且 AI pane 非活动时不显示
 2. **`prefix + w` / `prefix + s` 选择器行首** —— 跨会话，**会话行 / 窗口行 / pane 行都有**。会话行是该会话内所有 pane 的**聚合**，取最严重的一个（等你确认 > 进行中 > 已完成），所以会话里只要有一个窗口在等你确认，`prefix + s` 折叠着也能看到 `⚑`（聚合值由 `scripts/ai-status.sh` 每 `status-interval` 写进会话选项 `@ai_sess`）；动态帧在选择器开着时跟着状态栏一起转
 3. **底部状态条右侧** —— 形如 `⚑2 ⠋1 ✓3`，**跨所有会话逐 pane 统计**，是唯一不受上面两条作用域限制的视图；没有 AI pane 时不显示
-4. **`prefix + a` 的 AI 会话选择器** —— 只列 AI，扁平一张表，`⚑` 自动置顶，右侧实时预览对方屏幕；列表每 0.2s 重渲染，进行中的帧跟着转、age 与排序保鲜。见下
+4. **`prefix + a` 的 AI 会话选择器** —— 只列 AI，按工作目录树分组，同目录内 `⚑` 置顶，右侧实时预览对方屏幕；列表每 0.2s 重渲染，进行中的帧跟着转、age 与排序保鲜。见下
 
 状态来源：qodercli 把状态写在它自己的 `pane_title` 里；Claude Code 不写，但它自己维护 `~/.claude/sessions/*.json`（就是它 fleetview 用的那份）。`scripts/ai-status.sh` 每 `status-interval`（2 秒）把两边归一化后写进 pane 选项 `@ai_state`，上面四处读的都是它。两个 CLI 都**零配置**，不需要挂任何 hook。
 
@@ -101,17 +101,22 @@ tmux 内 nvim 通过 OSC 52 + tmux passthrough 写入系统剪贴板（服务端
 
 ### AI 会话选择器（`prefix + a`）
 
-满屏打开（不是弹窗），一行一个正在跑的 AI：
+3.8a+ 在居中 90% × 80% 的模态浮动 pane 中打开，按真实工作目录分组，共用父路径合并为目录树：
 
 ```
-⚑ 等你确认   3d  work:1.1     ~/proj/api               改登录流程
-✓ 已就绪    16h  0:2.1        ~/proj/web               翻译上界与瓶颈分析
-⠋ 进行中     0m  nvim:2.1     ~/dotfiles               AI 会话选择器
+▾ ~/proj  (4)
+  ▾ api  (3)
+    ⚑ 等确认  work:1.1  %3  3m   改登录流程
+    ⠋ 运行中  dev:1.2   %7  0m   调整接口
+    ▾ src  (1)
+      ✓ 已就绪  work:2.1  %9  16h  补充测试
+  ▾ web  (1)
+    ⠋ 运行中  web:1.1   %12  0m  页面重构
 ```
 
-列依次是：状态 · 距上次活动多久 · `会话:窗口.面板` · 工作目录 · CLI 自己写的摘要。
+目录行显示分组及其 Agent 总数，连续单分支目录合并显示。Agent 行显示状态、`会话:窗口.面板`、唯一 `%pane_id`、距上次窗口活动的时间和 CLI 摘要；同目录多开仍可区分，不同 checkout/worktree 不合并。
 
-排序是**等你确认 → 已就绪 → 进行中**：被你卡着的排最前，还在跑的不用管所以垫底；同级按最近活动排。
+目录按路径排序，同目录内按**等确认 → 已就绪 → 运行中**和最近窗口活动排序。搜索匹配完整目录、会话和摘要，仅过滤 Agent，同时保留匹配项的父目录；搜索时临时展开被收起的目录，Esc 后恢复收起状态。
 
 **vim 双模式**，进去是浏览态，不会一上来就抢你的按键：
 
@@ -119,13 +124,14 @@ tmux 内 nvim 通过 OSC 52 + tmux passthrough 写入系统剪贴板（服务端
 |------|---------------|---------------|
 | `j` / `k` | 上下移动 | 输入字符 |
 | `g` / `G` | 跳到首 / 尾 | 输入字符 |
+| `h` / `l` | 都切换目录的收起/展开；Agent 行切换所在目录 | 输入字符 |
 | `a` / `i` / `/` | **进搜索** | 输入字符 |
 | `esc` | 空操作（和 vim 一致） | **回浏览**，并清掉已输入的过滤词 |
-| `enter` | 跳到那个 pane | 同左 |
+| `enter` | 目录行展开/收起，Agent 行关闭选择器后跳转 | Agent 行跳转；目录行不改变搜索结果 |
 | `q` | 退出 | 输入字符 |
 | `ctrl-c` | 退出 | 退出 |
 
-只有搜索态才会出现输入行；按键提示钉在最后一行，跟着模式变。右侧预览是对方 pane 的实时画面。
+只有搜索态才会出现输入行；按键提示钉在最后一行，跟着模式变。右侧只读预览所选 Agent 的真实画面；目录行显示完整路径。外部点击可关闭，取消后恢复原焦点、zoom 和平铺布局。
 
 列表是**活**的：`进行中` 的图标跟着状态栏一起转，age、⚑/✓ 与排序每 0.2s 保鲜一次（帧在脚本里按 100ms 时间片本地计算，不依赖后台进程）。刷新只换内容——光标按 `pane_id` 跟踪（fzf `--track --id-nth=3`），排序变化不会把选择带走；**搜索（insert）态列表暂停刷新**（fzf 重绘会让搜索框光标闪，冻结几秒换输入绝对稳），`esc` 回浏览自动恢复。这套用 fzf 的 `--listen` 实现；fzf 太老（没有 `--id-nth`）时自动退回静态快照，其余不变。
 

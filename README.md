@@ -35,9 +35,13 @@ Then run `/skills reload` followed by `/bootstrap-dotfiles`. Other agent hosts c
 Without a skill host, run the bundled implementation directly:
 
 ```bash
-~/dotfiles/skills/bootstrap-dotfiles/scripts/bootstrap.sh --check
-~/dotfiles/skills/bootstrap-dotfiles/scripts/bootstrap.sh --apply
+bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --check
+bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --apply
+# Restore executable links from preserved builds, without rebuilding:
+bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --link-only
 ```
+
+The installer compiles tmux 3.8a and Neovim 0.13.0 from official Git release tags on macOS and Debian/Ubuntu; Homebrew/apt installs build prerequisites only. Sources, build caches and versioned installations remain in the repository's ignored `tmp_build/` directory, with executable links in `/usr/local/bin` (may require sudo). `--link-only` restores those links without compiling or changing configuration. Upgrade with explicit `TMUX_VERSION`/`NVIM_VERSION`; override locations with `DOTFILES_BUILD_ROOT`/`DOTFILES_BIN_DIR`. Unrelated system files/links are never overwritten, and no shell rc is edited; ensure this bin directory precedes other installations on PATH. `bootstrap.sh --apply` remains available for activation alone; both installation and activation require tmux >= 3.8a.
 
 The bootstrap reuses a valid `~/dotfiles-nvim`, otherwise initializes only the pinned `.config/nvim` submodule over HTTPS. It refuses link collisions, validates tmux on a private socket, and does not launch Neovim or install plugins. Sourcing an active tmux server requires the explicit `--source-active-tmux` option.
 
@@ -55,7 +59,7 @@ ln -s ~/dotfiles/skills/keep-weekly-notes ~/.qoder/skills/keep-weekly-notes
 
 | Skill | Purpose |
 |-------|---------|
-| `/bootstrap-dotfiles` | 空机器或 clone 后安全激活最小可用 tmux + Neovim，不覆盖已有配置 |
+| `/bootstrap-dotfiles` | 脚本化安装并安全激活最小 tmux + Neovim 环境，不覆盖已有配置 |
 | `/develop-dotfiles` | 总入口；协调根仓库、子模块和跨模块修改 |
 | `/develop-neovim` | Neovim 插件、Lua、键位、LSP/DAP 与真实启动验证 |
 | `/develop-tmux` | tmux 配置、脚本、popup、状态和隔离 server 验证 |
