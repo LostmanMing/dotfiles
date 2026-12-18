@@ -10,10 +10,8 @@ My dotfiles managed with git submodules.
 | Tmux | [dotfiles](https://github.com/LostmanMing/dotfiles) | Terminal multiplexer config |
 | Lazygit | [dotfiles](https://github.com/LostmanMing/dotfiles) | Git TUI theme config |
 | Claude Code | [dotfiles-claude](https://github.com/LostmanMing/dotfiles-claude) | AI assistant config |
-| Agent Skills | [dotfiles](https://github.com/LostmanMing/dotfiles) | AI agent skills（`skills/`） |
+| Agent Skills | [dotfiles](https://github.com/LostmanMing/dotfiles) | Shared project skills（`.agents/skills/`） |
 | iTerm2 | [dotfiles](https://github.com/LostmanMing/dotfiles) | Terminal profile |
-| Aerospace | [dotfiles](https://github.com/LostmanMing/dotfiles) | Tiling WM config |
-| SketchyBar | [dotfiles](https://github.com/LostmanMing/dotfiles) | Status bar config |
 
 ## Installation
 
@@ -23,49 +21,57 @@ Clone only the root repository over HTTPS; do not start with recursive submodule
 git clone https://github.com/LostmanMing/dotfiles.git ~/dotfiles
 ```
 
-Use `/bootstrap-dotfiles` to activate a minimum usable tmux + Neovim environment. For Qoder, link the skill into its search path and reload skills:
+Bundled skills live in `.agents/skills/<name>/SKILL.md`, a shared project layout for agents that support it, including Codex. Refresh and confirm discovery using the current host's commands, then invoke `/env-setup`.
 
-```bash
-mkdir -p ~/.qoder/skills
-ln -s ~/dotfiles/skills/bootstrap-dotfiles ~/.qoder/skills/bootstrap-dotfiles
-```
-
-Then run `/skills reload` followed by `/bootstrap-dotfiles`. Other agent hosts can link the same directory into their own skill search path.
+Hosts with different discovery paths can link individual packages into their native skill directory. For example, Claude Code uses `.claude/skills/` or `~/.claude/skills/`. Check for collisions first; do not overwrite existing skills or modify the Claude submodule merely to register skills. Reload/list commands depend on the host.
 
 Without a skill host, run the bundled implementation directly:
 
 ```bash
-bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --check
-bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --apply
+bash ~/dotfiles/.agents/skills/env-setup/scripts/install.sh --check
+bash ~/dotfiles/.agents/skills/env-setup/scripts/install.sh --apply
 # Restore executable links from preserved builds, without rebuilding:
-bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --link-only
+bash ~/dotfiles/.agents/skills/env-setup/scripts/install.sh --link-only
 ```
 
 The installer compiles tmux 3.8a and Neovim 0.13.0 from official Git release tags on macOS and Debian/Ubuntu; Homebrew/apt installs build prerequisites only. Sources, build caches and versioned installations remain in the repository's ignored `tmp_build/` directory, with executable links in `/usr/local/bin` (may require sudo). `--link-only` restores those links without compiling or changing configuration. Upgrade with explicit `TMUX_VERSION`/`NVIM_VERSION`; override locations with `DOTFILES_BUILD_ROOT`/`DOTFILES_BIN_DIR`. Unrelated system files/links are never overwritten, and no shell rc is edited; ensure this bin directory precedes other installations on PATH. `bootstrap.sh --apply` remains available for activation alone; both installation and activation require tmux >= 3.8a.
 
 The bootstrap reuses a valid `~/dotfiles-nvim`, otherwise initializes only the pinned `.config/nvim` submodule over HTTPS. It refuses link collisions, validates tmux on a private socket, and does not launch Neovim or install plugins. Sourcing an active tmux server requires the explicit `--source-active-tmux` option.
 
-After the base environment works, add only the components you want: TPM, fzf/tldr, ruby, yazi, shell extras, DAP tools, Claude configuration, or the remaining agent skills.
+After the minimum environment works, `/env-setup` reports completion, activates the managed Shell source line and reloads a compatible active tmux only when authorized. A subprocess cannot source its parent terminal; it verifies a new real interactive Shell and supplies the matching `source ~/.zshrc` / `source ~/.bashrc` command when needed. It then asks whether to complete the full terminal development environment. Only after consent does the Agent use the per-module dependency checklist to install/configure each missing item and recheck it; desktop tools and Claude are not included.
 
 ```bash
-# Qoder examples for additional runtime-neutral skills
-ln -s ~/dotfiles/skills/develop-dotfiles ~/.qoder/skills/develop-dotfiles
-ln -s ~/dotfiles/skills/develop-neovim ~/.qoder/skills/develop-neovim
-ln -s ~/dotfiles/skills/develop-tmux ~/.qoder/skills/develop-tmux
-ln -s ~/dotfiles/skills/keep-weekly-notes ~/.qoder/skills/keep-weekly-notes
+bash ~/dotfiles/.agents/skills/env-setup/scripts/environment.sh --check
+bash ~/dotfiles/.agents/skills/env-setup/scripts/environment.sh --check --module shell
+bash ~/dotfiles/.agents/skills/env-setup/scripts/environment.sh --check --module git --tsv
+bash ~/dotfiles/.agents/skills/env-setup/scripts/run-step.sh shell-check -- bash ~/dotfiles/.agents/skills/env-setup/scripts/environment.sh --check --module shell
 ```
+
+Use the single interaction-check entry instead of temporary Agent-written drivers:
+
+```bash
+python3 ~/dotfiles/.agents/skills/env-setup/scripts/verify-runtime.py zsh --full
+python3 ~/dotfiles/.agents/skills/env-setup/scripts/verify-runtime.py tmux
+python3 ~/dotfiles/.agents/skills/env-setup/scripts/verify-runtime.py nvim
+# Focus on the changed feature:
+python3 ~/dotfiles/.agents/skills/env-setup/scripts/verify-runtime.py tmux --cases path
+python3 ~/dotfiles/.agents/skills/env-setup/scripts/verify-runtime.py nvim --cases lsp --servers lua_ls
+```
+
+The tmux/Neovim checks use private attached clients, keep the active server/configuration untouched, and save `report.json`, screenshots and diagnostics under ignored `tmp_build/verify-*`. Neovim uses isolated resource copies and disables automatic installation/update inside those copies. Exit 0 means all requested cases passed; 1 is failure; 2 means skipped/unavailable coverage. Internal implementations live under `scripts/runtime/`. Use each module's `--help` for supported cases; LLDB and other unlisted flows are not implied to be verified.
+
+The inventory covers minimum tools, build dependencies, the current Shell, Git/Delta, tmux tools, Neovim plugins plus each configured LSP/parser and DAP dependency, and clangd. `[x]` means the dependency check passed, `[ ]` means missing/outdated/inactive, and `[-]` needs manual verification; installed files are not a substitute for feature tests. Installation and Agent-led steps write timestamped, exit-code-bearing logs under ignored `tmp_build/logs/`. Logs do not dump command arguments or environment variables, but command output must still be checked/redacted before sharing.
 
 ## Agent Skills
 
 | Skill | Purpose |
 |-------|---------|
-| `/bootstrap-dotfiles` | 脚本化安装并安全激活最小 tmux + Neovim 环境，不覆盖已有配置 |
+| `/env-setup` | 脚本安装可用最小环境，确认后由 Agent 按依赖清单补全终端配置，保留逐步日志 |
 | `/develop-dotfiles` | 总入口；协调根仓库、子模块和跨模块修改 |
 | `/develop-neovim` | Neovim 插件、Lua、键位、LSP/DAP 与真实启动验证 |
 | `/develop-tmux` | tmux 配置、脚本、popup、状态和隔离 server 验证 |
-| `/keep-weekly-notes` | 将对话中的核心工作按主题整理为每周离线 HTML，并维护优化路线与最终决策 |
 
-安装后运行 `/skills reload`，再用 `/skills list` 确认所需技能可用。总入口在任务涉及 Neovim 或 tmux 时会调用对应子 skill。
+按当前 Agent 宿主的原生方式刷新并确认所需技能可用。总入口在任务涉及 Neovim 或 tmux 时会调用对应子 skill。
 
 ## Structure
 
@@ -75,11 +81,10 @@ ln -s ~/dotfiles/skills/keep-weekly-notes ~/.qoder/skills/keep-weekly-notes
 │   ├── nvim/          → LostmanMing/dotfiles-nvim (submodule)
 │   ├── tmux/          → tmux config
 │   ├── clangd/        → clang-tidy 调整
-│   ├── aerospace/     → tiling WM
-│   ├── sketchybar/    → status bar
 │   └── starship.toml  → prompt (bash/zsh 共用)
 ├── .claude/           → LostmanMing/dotfiles-claude (submodule)
-├── skills/            → AI agent skills（软链到 ~/.qoder/skills/）
+├── .agents/
+│   └── skills/        → shared project skill packages
 ├── iterm2/            → iTerm2 profile
 ├── .zshrc
 ├── .zprofile

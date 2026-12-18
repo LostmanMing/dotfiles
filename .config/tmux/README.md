@@ -2,11 +2,11 @@
 
 ## Install
 
-Use `/bootstrap-dotfiles` for fresh-machine or post-clone activation. It collision-checks `~/.config/tmux`, creates only a missing safe link, validates this configuration repeatedly on a private socket, and sources an active server only after explicit approval. Without a skill host, run:
+Use `/env-setup` for fresh-machine or post-clone activation. It collision-checks `~/.config/tmux`, creates only a missing safe link, validates this configuration repeatedly on a private socket, and sources an active server only after explicit approval. Without a skill host, run:
 
 ```bash
-~/dotfiles/skills/bootstrap-dotfiles/scripts/bootstrap.sh --check
-~/dotfiles/skills/bootstrap-dotfiles/scripts/bootstrap.sh --apply
+~/dotfiles/.agents/skills/env-setup/scripts/bootstrap.sh --check
+~/dotfiles/.agents/skills/env-setup/scripts/bootstrap.sh --apply
 ```
 
 This base step does not need TPM, fzf, tldr, ruby, or yazi. Without them, `prefix=C-z`, splits, windows, and pane navigation still work; only their corresponding plugins or popup tools are unavailable.

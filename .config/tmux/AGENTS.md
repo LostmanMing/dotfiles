@@ -31,10 +31,10 @@
 Ubuntu 22.04 apt 的 tmux 3.2a 不满足要求。统一使用 bootstrap 的源码安装脚本，默认从官方 `3.8a` tag 构建 tmux，并同时准备 Neovim 最小环境。源码、构建缓存和安装产物保留在仓库 `tmp_build/`（Git 忽略），可执行文件链接到 `/usr/local/bin`；不覆盖已有系统文件或无关链接。
 
 ```bash
-bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --check
-bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --apply
+bash ~/dotfiles/.agents/skills/env-setup/scripts/install.sh --check
+bash ~/dotfiles/.agents/skills/env-setup/scripts/install.sh --apply
 # 环境恢复时仅重建可执行文件链接，不重新编译。
-bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --link-only
+bash ~/dotfiles/.agents/skills/env-setup/scripts/install.sh --link-only
 ```
 
 新版 client 可连接现有旧 server，但 `tmux -V` 只显示 client 版本；服务端版本用 `tmux display-message -p '#{version}'`。不要为了升级强杀仍有工作的 server：现有会话全部自然结束后，下次启动会使用新 binary；`--source-active-tmux` 也要求 server >= 3.8a。
@@ -43,11 +43,11 @@ bash ~/dotfiles/skills/bootstrap-dotfiles/scripts/install.sh --link-only
 
 ## Installation
 
-空机器或 clone 后的基础激活统一调用 `/bootstrap-dotfiles`。它会先检查碰撞，只创建缺失的 `~/.config/tmux` 链接，用私有 socket 连续加载配置并验证 `prefix=C-z`；只有用户明确许可时才 source 活跃 server，绝不 kill/restart。无 skill host 时直接运行：
+空机器或 clone 后的基础激活统一调用 `/env-setup`。它会先检查碰撞，只创建缺失的 `~/.config/tmux` 链接，用私有 socket 连续加载配置并验证 `prefix=C-z`；只有用户明确许可时才 source 活跃 server，绝不 kill/restart。无 skill host 时直接运行：
 
 ```bash
-~/dotfiles/skills/bootstrap-dotfiles/scripts/bootstrap.sh --check
-~/dotfiles/skills/bootstrap-dotfiles/scripts/bootstrap.sh --apply
+~/dotfiles/.agents/skills/env-setup/scripts/bootstrap.sh --check
+~/dotfiles/.agents/skills/env-setup/scripts/bootstrap.sh --apply
 ```
 
 不要在这里手写 `ln -sfn` 或默认-socket 验证命令替代脚本。基础 prefix/分屏/窗口/pane 导航不依赖 TPM、fzf、tldr、ruby 或 yazi。
@@ -77,11 +77,11 @@ tldr --update
 修改 tmux 配置时使用 `/develop-tmux`。先运行隔离验证，不要把用户正在工作的 server 当测试环境：
 
 ```bash
-~/dotfiles/skills/develop-tmux/scripts/verify.sh
-~/dotfiles/skills/develop-tmux/scripts/verify.sh --interactive
+~/dotfiles/.agents/skills/develop-tmux/scripts/verify.sh
+~/dotfiles/.agents/skills/develop-tmux/scripts/verify.sh --interactive
 ```
 
-第一条检查 shell 语法、配置连续加载和关键绑定；第二条附着到私有 server，用于实际操作 popup、copy-mode、状态栏和快捷键。只有隔离验证通过后，才按用户许可在活跃 server 执行 `tmux source`。
+第一条检查 shell 语法、配置连续加载和关键绑定；第二条调用统一的 `verify-runtime.py tmux`，自动附着私有 client 验证导航/粘贴、路径选择与取消、Yazi、tmux-jump，保存逐项报告和截图。尚未覆盖的场景需扩展维护中的测试，不临时手写驱动；缺依赖返回 2，不算通过。只有隔离验证通过后，才按用户许可 source 活跃 server。
 
 ### 版本下限
 
