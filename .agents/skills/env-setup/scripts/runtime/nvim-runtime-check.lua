@@ -78,6 +78,51 @@ _G.env_verify_dap = function()
     end
     return 1
 end
+local original_echo = vim.api.nvim_echo
+local progress_client
+_G.env_verify_progress = function(phase)
+    if phase == "stop" then
+        vim.api.nvim_echo = original_echo
+        return 1
+    end
+    if phase == "begin" then
+        progress_client = assert(vim.lsp.get_clients({ bufnr = 0, name = "pyright" })[1])
+        assert(progress_client.initialized)
+        state.progress = { client_id = progress_client.id, messages = {} }
+        vim.api.nvim_echo = function(chunks, history, opts)
+            local text = chunks[1] and chunks[1][1] or ""
+            if opts and opts.kind == "progress" and opts.source == "pyright" and text:match("^PYRIGHT_") then
+                table.insert(state.progress.messages, { id = opts.id, status = opts.status, percent = opts.percent, text = text })
+                save()
+            end
+            return original_echo(chunks, history, opts)
+        end
+    end
+    local function emit(index, kind)
+        vim.api.nvim_exec_autocmds("LspProgress", {
+            pattern = kind,
+            data = {
+                client_id = progress_client.id,
+                params = {
+                    token = "env.fixture." .. index,
+                    value = { kind = kind, title = "PYRIGHT_BURST_" .. index, percentage = kind ~= "end" and 50 or nil },
+                },
+            },
+        })
+    end
+    if phase == "begin" then
+        for index = 1, 20 do
+            emit(index, "begin")
+            emit(index, "report")
+        end
+    elseif phase == "partial" then
+        for index = 1, 19 do emit(index, "end") end
+    elseif phase == "end" then
+        emit(20, "end")
+    end
+    save()
+    return 1
+end
 save()
 schedule(function()
     for _, language in ipairs(request.parsers) do

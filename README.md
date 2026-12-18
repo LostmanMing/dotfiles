@@ -56,6 +56,7 @@ python3 ~/dotfiles/.agents/skills/env-setup/scripts/verify-runtime.py nvim
 # Focus on the changed feature:
 python3 ~/dotfiles/.agents/skills/env-setup/scripts/verify-runtime.py tmux --cases path
 python3 ~/dotfiles/.agents/skills/env-setup/scripts/verify-runtime.py nvim --cases lsp --servers lua_ls
+python3 ~/dotfiles/.agents/skills/env-setup/scripts/verify-runtime.py nvim --cases notifications,lsp-progress
 ```
 
 The tmux/Neovim checks use private attached clients, keep the active server/configuration untouched, and save `report.json`, screenshots and diagnostics under ignored `tmp_build/verify-*`. Neovim uses isolated resource copies and disables automatic installation/update inside those copies. Exit 0 means all requested cases passed; 1 is failure; 2 means skipped/unavailable coverage. Internal implementations live under `scripts/runtime/`. Use each module's `--help` for supported cases; LLDB and other unlisted flows are not implied to be verified.

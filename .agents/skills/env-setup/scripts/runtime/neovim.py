@@ -9,12 +9,13 @@ import site
 import subprocess
 import sys
 import tempfile
+import time
 
 from session import PrivateTmux, Report, Unavailable, shell_command
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parents[4]
-CASES = ("parsers", "lsp", "hover", "python-dap")
+CASES = ("parsers", "lsp", "hover", "python-dap", "notifications", "lsp-progress")
 SERVERS = {
     "lua_ls": ("lua-language-server", "sample.lua"),
     "bashls": ("bash-language-server", "sample.sh"),
@@ -27,6 +28,7 @@ SERVERS = {
 }
 PARSERS = ("c", "cpp", "python", "lua", "bash", "cmake", "markdown", "markdown_inline", "vim", "vimdoc", "query")
 FIXTURES = {
+    "sample.txt": "Notification fixture.\n",
     "sample.lua": "local value = 42\nprint(value)\n",
     "sample.sh": '#!/usr/bin/env bash\nvalue=42\nprintf "%s\\n" "$value"\n',
     "sample.py": "value = 40\nvalue += 2\nprint(value)\n",
@@ -171,6 +173,116 @@ class Neovim:
         self.wait(lambda: self.state().get("dap_terminated", False), 20, "Python continue and termination")
         self.session.capture("python-complete")
 
+    def lsp_progress(self, data):
+        if not (data / 'mason/packages/pyright/mason-receipt.json').is_file():
+            raise Unavailable('Pyright is not installed')
+        self.session.send(b'\x1b')
+        self.rpc("_G.env_verify_prepare('sample.py', 2, 0)")
+        self.wait(lambda: self.rpc("(function() local c=vim.lsp.get_clients({bufnr=0,name='pyright'})[1]; return c and c.initialized and 1 or 0 end)()") == '1', 15, 'Pyright attachment')
+        quiet_since = [time.monotonic()]
+        def quiet():
+            empty = self.rpc("(function() local c=vim.lsp.get_clients({bufnr=0,name='pyright'})[1]; return c and next(c.progress.pending)==nil and 1 or 0 end)()") == '1'
+            if not empty:
+                quiet_since[0] = time.monotonic()
+            return empty and time.monotonic() - quiet_since[0] >= 0.5
+        self.wait(quiet, 15, 'Pyright baseline progress')
+        self.session.send(' Nd')
+        try:
+            self.session.send(":lua env_verify_progress('begin')\r")
+            self.wait(lambda: 'PYRIGHT_BURST_20' in self.ui2('msg')['text'], 8, 'coalesced Pyright progress')
+            progress = self.state()['progress']
+            expected = 'lsp_' + str(progress['client_id'])
+            records = progress['messages']
+            if len(records) != 1 or records[0]['id'] != expected or records[0]['status'] != 'running':
+                raise RuntimeError('40 progress events were not coalesced into one running message')
+            count = self.rpc("(function() local n=0; for id in pairs(require('vim._core.ui2.messages').msg.ids) do if id==%s or (type(id)=='string' and id:sub(1,%d)==%s) then n=n+1 end end; return n end)()" % (json.dumps(expected), len(expected)+1, json.dumps(expected+'_')))
+            if count != '1' or self.ui2('msg')['text'].count('PYRIGHT_BURST_') != 1:
+                raise RuntimeError('Pyright progress still occupies multiple messages')
+            self.session.capture('pyright-progress-burst')
+            self.session.send(":lua env_verify_progress('partial')\r")
+            self.wait(lambda: len(self.state()['progress']['messages']) >= 2, 8, 'partial progress completion')
+            records = self.state()['progress']['messages']
+            if len(records) != 2 or records[-1]['id'] != expected or records[-1]['status'] != 'running' or records[-1].get('percent') is not None:
+                raise RuntimeError('remaining concurrent task was incorrectly marked complete')
+            self.session.capture('pyright-progress-partial')
+            self.session.send(":lua env_verify_progress('end')\r")
+            self.wait(lambda: len(self.state()['progress']['messages']) >= 3, 8, 'final progress completion')
+            records = self.state()['progress']['messages']
+            if len(records) != 3 or records[-1]['id'] != expected or records[-1]['status'] != 'success' or records[-1].get('percent') != 100:
+                raise RuntimeError('final progress completion did not update the same message')
+            self.session.capture('pyright-progress-complete')
+        finally:
+            self.rpc("_G.env_verify_progress('stop')")
+
+    def ui2(self, target):
+        code = """(function()
+            local ui = require('vim._core.ui2')
+            local win = ui.wins[%s]
+            if not vim.api.nvim_win_is_valid(win) then return vim.json.encode({visible=false, text=''}) end
+            local config = vim.api.nvim_win_get_config(win)
+            local buffer = vim.api.nvim_win_get_buf(win)
+            local groups = {}
+            for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buffer, ui.ns, 0, -1, {details=true})) do
+                if mark[4].hl_group then groups[#groups+1] = mark[4].hl_group end
+            end
+            return vim.json.encode({visible=not config.hide, text=table.concat(vim.api.nvim_buf_get_lines(buffer,0,-1,false),'\\n'), col=vim.api.nvim_win_get_position(win)[2], width=vim.api.nvim_win_get_width(win), columns=vim.o.columns, groups=groups})
+        end)()""" % json.dumps(target)
+        return json.loads(self.rpc(code))
+
+    def notifications(self):
+        self.rpc("_G.env_verify_prepare('sample.txt', 1, 0)")
+        normal = self.rpc("vim.api.nvim_get_current_win()")
+        self.session.send(" Nd")
+        self.session.send(":lua vim.notify('RIGHT_UI2_PROBE', vim.log.levels.INFO, {title='UI2', id='env.ui2.right'})\r")
+        self.wait(lambda: 'RIGHT_UI2_PROBE' in self.ui2('msg')['text'] and self.ui2('msg')['visible'], 8, 'right-side notification')
+        message = self.ui2('msg')
+        gap = message['columns'] - message['col'] - message['width']
+        if message['col'] <= 0 or not 0 <= gap <= 2 or self.rpc("vim.api.nvim_get_current_win()") != normal:
+            raise RuntimeError('notification is not right-aligned or stole focus')
+        if '[UI2]' not in message['text']:
+            raise RuntimeError('notification title was lost')
+        self.session.capture('notification-right')
+        self.session.send(":lua vim.notify('RIGHT_UI2_UPDATED', vim.log.levels.INFO, {title='UI2', replace='env.ui2.right'})\r")
+        self.wait(lambda: 'RIGHT_UI2_UPDATED' in self.ui2('msg')['text'] and 'RIGHT_UI2_PROBE' not in self.ui2('msg')['text'], 8, 'notification replacement')
+        self.session.send(":lua vim.notify('RIGHT_UI2_WARNING', vim.log.levels.WARN, {title='UI2', id='env.ui2.warning'})\r")
+        self.wait(lambda: 'RIGHT_UI2_WARNING' in self.ui2('msg')['text'] and 'WarningMsg' in self.ui2('msg')['groups'], 8, 'warning notification')
+        self.session.send(":lua vim.notify('RIGHT_UI2_ERROR', vim.log.levels.ERROR, {title='UI2', id='env.ui2.error'})\r")
+        self.wait(lambda: 'RIGHT_UI2_ERROR' in self.ui2('msg')['text'] and 'ErrorMsg' in self.ui2('msg')['groups'], 8, 'error notification')
+        self.session.capture('notification-severity')
+        self.session.send(":lua vim.notify('右侧通知\\nsecond line\\nthird line',vim.log.levels.INFO,{id='env.ui2.multiline',history=false})\r")
+        self.wait(lambda: '右侧通知' in self.ui2('msg')['text'] and 'third line' in self.ui2('msg')['text'], 8, 'multiline notification')
+        message = self.ui2('msg')
+        if not 0 <= message['columns'] - message['col'] - message['width'] <= 2:
+            raise RuntimeError('multiline notification lost right alignment')
+        self.session.capture('notification-multiline')
+        self.session.send(":lua vim.notify('RIGHT_UI2_NO_HISTORY', vim.log.levels.INFO, {history=false})\r")
+        self.wait(lambda: 'RIGHT_UI2_NO_HISTORY' in self.ui2('msg')['text'], 8, 'nonhistorical notification')
+        self.session.send(" Nh")
+        self.wait(lambda: self.ui2('pager')['visible'] and 'RIGHT_UI2_UPDATED' in self.ui2('pager')['text'], 8, 'notification history')
+        history = self.ui2('pager')['text']
+        if 'RIGHT_UI2_PROBE' not in history or 'RIGHT_UI2_NO_HISTORY' in history:
+            raise RuntimeError('notification history semantics changed')
+        self.session.capture('notification-history')
+        self.session.send('q')
+        self.wait(lambda: self.rpc("vim.api.nvim_get_current_win()") == normal, 8, 'history close')
+        self.session.send(" Nd")
+        self.session.send(":lua local timer=vim.uv.new_timer(); timer:start(0,0,function() timer:close(); _G.env_fast_id=vim.notify('RIGHT_UI2_FAST',vim.log.levels.INFO,{id='env.ui2.fast',history=false}) end)\r")
+        self.wait(lambda: 'RIGHT_UI2_FAST' in self.ui2('msg')['text'], 8, 'fast-event notification')
+        if self.rpc("_G.env_fast_id") != 'env.ui2.fast':
+            raise RuntimeError('fast-event notification ID was not preserved')
+        self.session.send(":lua vim.api.nvim_echo({{'UI2_PROGRESS_RIGHT'}},false,{kind='progress',id='env.ui2.progress',source='env-setup',title='UI2',status='running',percent=25})\r")
+        self.wait(lambda: 'UI2_PROGRESS_RIGHT' in self.ui2('msg')['text'], 8, 'right-side progress')
+        self.session.capture('notification-progress')
+        self.session.send(" Nd")
+        self.session.send(":lua vim.notify('RIGHT_UI2_TIMEOUT',vim.log.levels.INFO,{history=false})\r")
+        self.wait(lambda: 'RIGHT_UI2_TIMEOUT' in self.ui2('msg')['text'], 8, 'timed notification')
+        self.wait(lambda: not self.ui2('msg')['visible'], 5, 'notification timeout')
+        self.session.send(":echomsg 'UI2_COMMAND_BOTTOM'\r")
+        self.wait(lambda: 'UI2_COMMAND_BOTTOM' in self.ui2('cmd')['text'], 8, 'ordinary command message')
+        if 'UI2_COMMAND_BOTTOM' in self.ui2('msg')['text'] or self.rpc("vim.api.nvim_get_current_win()") != normal:
+            raise RuntimeError('ordinary command routing/focus changed')
+        self.session.capture('notification-command-bottom')
+
 
 def main():
     parser = argparse.ArgumentParser(description="Verify real Neovim UI/LSP/DAP in a private attached tmux with isolated, non-installing runtime copies.")
@@ -230,6 +342,10 @@ def main():
                 report.case(case, lambda: nvim.hover(args.data))
             elif case == "python-dap":
                 report.case(case, nvim.python_dap)
+            elif case == "notifications":
+                report.case(case, nvim.notifications)
+            elif case == "lsp-progress":
+                report.case(case, lambda: nvim.lsp_progress(args.data))
         try:
             nvim.rpc("package.loaded.dap and package.loaded.dap.terminate()")
         except (RuntimeError, subprocess.SubprocessError):
