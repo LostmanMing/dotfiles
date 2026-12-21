@@ -13,10 +13,11 @@ lazy.setup = function(spec, opts)
     opts.install = vim.tbl_extend("force", opts.install or {}, { missing = false })
     opts.checker = { enabled = false }
     opts.change_detection = { enabled = false, notify = false }
+    -- Treesitter caches nvim_echo; load it after config.options installs message routing.
+    local treesitter = require("nvim-treesitter")
+    treesitter.install = function() return nil end
     return setup(spec, opts)
 end
-local treesitter = require("nvim-treesitter")
-treesitter.install = function() return nil end
 local mason = require("mason-lspconfig")
 local mason_setup = mason.setup
 mason.setup = function(opts)

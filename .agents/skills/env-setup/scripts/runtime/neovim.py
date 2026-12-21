@@ -15,7 +15,7 @@ from session import PrivateTmux, Report, Unavailable, shell_command
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parents[4]
-CASES = ("parsers", "lsp", "hover", "python-dap", "notifications", "lsp-progress")
+CASES = ("parsers", "lsp", "hover", "python-dap", "notifications", "plugin-notifications", "lsp-progress")
 SERVERS = {
     "lua_ls": ("lua-language-server", "sample.lua"),
     "bashls": ("bash-language-server", "sample.sh"),
@@ -324,6 +324,85 @@ class Neovim:
             raise RuntimeError('ordinary command routing/focus changed')
         self.session.capture('notification-command-bottom')
 
+    def plugin_notifications(self, data):
+        for language in ('lua', 'bash'):
+            if not (data / 'site/parser' / (language + '.so')).is_file():
+                raise Unavailable('installed parser required for offline TSInstall: ' + language)
+        if not shutil.which('tree-sitter', path=self.session.env['PATH']):
+            raise Unavailable('native tree-sitter required for local installation failure')
+        self.rpc("_G.env_verify_prepare('sample.txt', 1, 0)")
+        normal = self.rpc('vim.api.nvim_get_current_win()')
+
+        def right(marker, group=None):
+            self.wait(lambda: marker in self.ui2('msg')['text'] and self.ui2('msg')['visible'], 8, marker)
+            message = self.ui2('msg')
+            if not 0 <= message['columns'] - message['col'] - message['width'] <= 2 or message['col'] < 0:
+                self.session.capture('plugin-notification-alignment-failed')
+                raise RuntimeError('plugin notification is not right-aligned: ' + marker)
+            self.wait(lambda: marker in self.session.screen(), 5, 'visible plugin notification: ' + marker)
+            command = self.ui2('cmd')
+            if command['visible'] and marker in command['text']:
+                self.session.capture('plugin-notification-routing-failed')
+                raise RuntimeError('plugin notification duplicated in cmd: ' + marker)
+            if group and group not in message['groups']:
+                raise RuntimeError('plugin notification highlight was lost: ' + marker)
+            if self.rpc('vim.api.nvim_get_current_win()') != normal:
+                raise RuntimeError('plugin notification stole focus: ' + marker)
+
+        self.session.send(' Nd')
+        self.session.send(':TSInstall lua bash\r')
+        right('Installed 2/2 languages', 'MoreMsg')
+        self.session.capture('treesitter-install-summary')
+        self.session.send(':TSInstall env_notification_unsupported\r')
+        right('skipping unsupported language: env_notification_unsupported', 'WarningMsg')
+        self.session.capture('treesitter-install-warning')
+        self.rpc("vim.api.nvim_create_autocmd('User', {pattern='TSUpdate', callback=function() require('nvim-treesitter.parsers').env_notification_failure={install_info={path=vim.env.ENV_VERIFY_ROOT..'/project', revision='notification-fixture'}, tier=1} end})")
+        self.session.send(':TSInstall env_notification_failure\r')
+        right('Error during "tree-sitter build"', 'ErrorMsg')
+        self.session.capture('treesitter-install-error')
+        for level, group in (('INFO', 'DiagnosticVirtualTextInfo'), ('WARN', 'DiagnosticVirtualTextWarn'), ('ERROR', 'DiagnosticVirtualTextError')):
+            marker = 'BLINK_UI2_' + level
+            self.session.send(":lua require('blink.cmp.lib.utils').notify({{'%s'}},vim.log.levels.%s)\r" % (marker, level))
+            right(marker, group)
+            if 'blink.cmp' not in self.ui2('msg')['text']:
+                raise RuntimeError('Blink notification header was lost')
+            self.session.capture('blink-notification-' + level.lower())
+        self.session.send(' Nh')
+        self.wait(lambda: self.ui2('pager')['visible'] and 'BLINK_UI2_ERROR' in self.ui2('pager')['text'], 8, 'plugin notification history')
+        history = self.ui2('pager')['text']
+        if any(marker not in history for marker in ('Installed 2/2 languages', 'env_notification_unsupported', 'Error during "tree-sitter build"', 'BLINK_UI2_INFO', 'BLINK_UI2_WARN')):
+            raise RuntimeError('plugin notifications missing from native history')
+        self.session.capture('plugin-notification-history')
+        self.session.send('q')
+        self.wait(lambda: self.rpc('vim.api.nvim_get_current_win()') == normal, 8, 'plugin history close')
+        self.wait(lambda: not self.ui2('msg')['visible'], 5, 'plugin notification timeout')
+        self.session.send(':TSLog\r')
+        self.wait(lambda: 'Installed 2/2 languages' in self.ui2('cmd')['text'], 8, 'explicit Treesitter log output')
+        if self.ui2('msg')['visible']:
+            raise RuntimeError('explicit Treesitter log was treated as a notification')
+        self.session.capture('treesitter-log-bottom')
+        self.session.send(b'\x1b')
+        for command, marker in (
+            (":echomsg '[nvim-treesitter] UI2_TYPED_COMMAND_BOTTOM'", 'UI2_TYPED_COMMAND_BOTTOM'),
+            (":lua vim.api.nvim_echo({{' blink.cmp UI2_DIRECT_ECHO_BOTTOM'}},true,{})", 'UI2_DIRECT_ECHO_BOTTOM'),
+        ):
+            self.session.send(command + '\r')
+            self.wait(lambda: marker in self.ui2('cmd')['text'], 8, marker)
+            if marker in self.ui2('msg')['text']:
+                raise RuntimeError('ordinary output was rerouted by its text prefix')
+        self.session.capture('plugin-prefixed-command-bottom')
+        self.session.send(b'\x1b')
+        self.session.send(":lua _G.env_input_reply=vim.fn.input('UI2_INPUT_STAYS_BOTTOM: ')\r")
+        self.wait(lambda: 'UI2_INPUT_STAYS_BOTTOM' in self.ui2('cmd')['text'], 8, 'native interactive prompt')
+        if 'UI2_INPUT_STAYS_BOTTOM' in self.ui2('msg')['text']:
+            raise RuntimeError('interactive prompt was rerouted to notifications')
+        self.session.capture('interactive-input-bottom')
+        self.session.send('accepted\r')
+        self.wait(lambda: self.rpc('_G.env_input_reply') == 'accepted', 8, 'native interactive input acceptance')
+        self.session.send(b'\x1b')
+        if self.rpc('vim.api.nvim_get_current_win()') != normal:
+            raise RuntimeError('interactive prompt did not restore editor focus')
+
 
 def main():
     parser = argparse.ArgumentParser(description="Verify real Neovim UI/LSP/DAP in a private attached tmux with isolated, non-installing runtime copies.")
@@ -385,6 +464,8 @@ def main():
                 report.case(case, nvim.python_dap)
             elif case == "notifications":
                 report.case(case, nvim.notifications)
+            elif case == "plugin-notifications":
+                report.case(case, lambda: nvim.plugin_notifications(args.data))
             elif case == "lsp-progress":
                 report.case(case, lambda: nvim.lsp_progress(args.data))
         try:
