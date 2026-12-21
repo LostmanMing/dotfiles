@@ -119,6 +119,21 @@ _G.env_verify_progress = function(phase)
         for index = 1, 19 do emit(index, "end") end
     elseif phase == "end" then
         emit(20, "end")
+    else
+        local values = {
+            slow_begin = { kind = "begin", title = "PYRIGHT_SLOW", percentage = 10 },
+            slow_message = { kind = "report", message = "Analyzing fixture" },
+            slow_report = { kind = "report", percentage = 40 },
+            slow_report_later = { kind = "report", percentage = 75 },
+            slow_end = { kind = "end" },
+            unknown_begin = { kind = "begin", title = "PYRIGHT_UNKNOWN" },
+            unknown_end = { kind = "end" },
+        }
+        local value = assert(values[phase], "unknown progress fixture phase")
+        vim.api.nvim_exec_autocmds("LspProgress", {
+            pattern = value.kind,
+            data = { client_id = progress_client.id, params = { token = "env.fixture.slow", value = value } },
+        })
     end
     save()
     return 1

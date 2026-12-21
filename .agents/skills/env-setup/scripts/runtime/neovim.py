@@ -186,7 +186,7 @@ class Neovim:
                 quiet_since[0] = time.monotonic()
             return empty and time.monotonic() - quiet_since[0] >= 0.5
         self.wait(quiet, 15, 'Pyright baseline progress')
-        self.session.send(' Nd')
+        self.wait(lambda: not self.ui2('msg')['visible'], 5, 'startup progress timeout')
         try:
             self.session.send(":lua env_verify_progress('begin')\r")
             self.wait(lambda: 'PYRIGHT_BURST_20' in self.ui2('msg')['text'], 8, 'coalesced Pyright progress')
@@ -200,17 +200,54 @@ class Neovim:
                 raise RuntimeError('Pyright progress still occupies multiple messages')
             self.session.capture('pyright-progress-burst')
             self.session.send(":lua env_verify_progress('partial')\r")
-            self.wait(lambda: len(self.state()['progress']['messages']) >= 2, 8, 'partial progress completion')
+            self.wait(lambda: 'PYRIGHT_BURST_20' in self.ui2('msg')['text'] and len(self.state()['progress']['messages']) >= 2, 8, 'partial progress completion')
             records = self.state()['progress']['messages']
-            if len(records) != 2 or records[-1]['id'] != expected or records[-1]['status'] != 'running' or records[-1].get('percent') is not None:
-                raise RuntimeError('remaining concurrent task was incorrectly marked complete')
+            if records[-1]['id'] != expected or records[-1]['status'] != 'running' or records[-1].get('percent') != 50:
+                raise RuntimeError('remaining task lost its progress or was incorrectly marked complete')
             self.session.capture('pyright-progress-partial')
             self.session.send(":lua env_verify_progress('end')\r")
-            self.wait(lambda: len(self.state()['progress']['messages']) >= 3, 8, 'final progress completion')
+            self.wait(lambda: self.state()['progress']['messages'][-1]['status'] == 'success', 8, 'final progress completion')
             records = self.state()['progress']['messages']
-            if len(records) != 3 or records[-1]['id'] != expected or records[-1]['status'] != 'success' or records[-1].get('percent') != 100:
+            if records[-1]['id'] != expected or records[-1].get('percent') != 100:
                 raise RuntimeError('final progress completion did not update the same message')
             self.session.capture('pyright-progress-complete')
+            self.session.send(":lua env_verify_progress('slow_begin')\r")
+            self.wait(lambda: 'PYRIGHT_SLOW' in self.ui2('msg')['text'] and '10%' in self.ui2('msg')['text'] and self.state()['progress']['messages'][-1].get('percent') == 10, 8, 'initial slow progress')
+            normal = self.rpc('vim.api.nvim_get_current_win()')
+            started = time.monotonic()
+            while time.monotonic() - started < 3.5:
+                self.session.read(0.1)
+                message = self.ui2('msg')
+                latest = self.state()['progress']['messages'][-1]
+                if not message['visible'] or 'PYRIGHT_SLOW' not in message['text'] or latest.get('percent') != 10 or latest['status'] != 'running':
+                    self.session.capture('pyright-progress-pause-failed')
+                    (self.directory / 'progress-pause-failure.json').write_text(json.dumps({'message': message, 'latest': latest, 'elapsed': time.monotonic() - started}))
+                    raise RuntimeError('running progress disappeared or changed during a pause longer than ui2 timeout')
+            if self.rpc('vim.api.nvim_get_current_win()') != normal:
+                raise RuntimeError('progress keepalive stole focus')
+            self.session.capture('pyright-progress-paused')
+            self.session.send(":lua env_verify_progress('slow_message')\r")
+            self.wait(lambda: 'Analyzing fixture' in self.ui2('msg')['text'], 8, 'message-only progress update')
+            if self.state()['progress']['messages'][-1].get('percent') != 10:
+                raise RuntimeError('message-only report erased the actual percentage')
+            for phase, percentage in (('slow_report', 40), ('slow_report_later', 75)):
+                self.session.send(":lua env_verify_progress(%s)\r" % repr(phase))
+                self.wait(lambda: self.state()['progress']['messages'][-1].get('percent') == percentage and self.ui2('msg')['visible'] and str(percentage) + '%' in self.ui2('msg')['text'], 8, 'intermediate progress update')
+                self.session.capture('pyright-progress-' + str(percentage))
+            self.session.send(":lua env_verify_progress('slow_end')\r")
+            self.wait(lambda: self.state()['progress']['messages'][-1]['status'] == 'success', 8, 'slow progress completion')
+            completed = len(self.state()['progress']['messages'])
+            self.wait(lambda: not self.ui2('msg')['visible'], 5, 'completed progress timeout')
+            if len(self.state()['progress']['messages']) != completed:
+                raise RuntimeError('progress refresh continued after completion')
+            self.session.send(":lua env_verify_progress('unknown_begin')\r")
+            self.wait(lambda: 'PYRIGHT_UNKNOWN' in self.ui2('msg')['text'], 8, 'unknown-percentage progress')
+            if self.state()['progress']['messages'][-1].get('percent') is not None:
+                raise RuntimeError('unknown progress was given a fabricated percentage')
+            self.session.send(":lua env_verify_progress('unknown_end')\r")
+            self.wait(lambda: self.state()['progress']['messages'][-1]['status'] == 'success', 8, 'unknown progress completion')
+            if any(record['id'] != expected for record in self.state()['progress']['messages']):
+                raise RuntimeError('progress updates created multiple message IDs')
         finally:
             self.rpc("_G.env_verify_progress('stop')")
 
