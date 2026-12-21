@@ -193,7 +193,7 @@ class Neovim:
             progress = self.state()['progress']
             expected = 'lsp_' + str(progress['client_id'])
             records = progress['messages']
-            if len(records) != 1 or records[0]['id'] != expected or records[0]['status'] != 'running':
+            if not records or any(record['id'] != expected or record['status'] != 'running' or not record['text'].startswith('PYRIGHT_BURST_20') for record in records):
                 raise RuntimeError('40 progress events were not coalesced into one running message')
             count = self.rpc("(function() local n=0; for id in pairs(require('vim._core.ui2.messages').msg.ids) do if id==%s or (type(id)=='string' and id:sub(1,%d)==%s) then n=n+1 end end; return n end)()" % (json.dumps(expected), len(expected)+1, json.dumps(expected+'_')))
             if count != '1' or self.ui2('msg')['text'].count('PYRIGHT_BURST_') != 1:
@@ -214,6 +214,7 @@ class Neovim:
             self.session.send(":lua env_verify_progress('slow_begin')\r")
             self.wait(lambda: 'PYRIGHT_SLOW' in self.ui2('msg')['text'] and '10%' in self.ui2('msg')['text'] and self.state()['progress']['messages'][-1].get('percent') == 10, 8, 'initial slow progress')
             normal = self.rpc('vim.api.nvim_get_current_win()')
+            refresh_start = len(self.state()['progress']['messages'])
             started = time.monotonic()
             while time.monotonic() - started < 3.5:
                 self.session.read(0.1)
@@ -223,6 +224,9 @@ class Neovim:
                     self.session.capture('pyright-progress-pause-failed')
                     (self.directory / 'progress-pause-failure.json').write_text(json.dumps({'message': message, 'latest': latest, 'elapsed': time.monotonic() - started}))
                     raise RuntimeError('running progress disappeared or changed during a pause longer than ui2 timeout')
+            refreshed = self.state()['progress']['messages'][refresh_start:]
+            if len(refreshed) < 15 or len({record['text'] for record in refreshed}) < 5:
+                raise RuntimeError('progress animation refresh is too slow or does not advance')
             if self.rpc('vim.api.nvim_get_current_win()') != normal:
                 raise RuntimeError('progress keepalive stole focus')
             self.session.capture('pyright-progress-paused')
