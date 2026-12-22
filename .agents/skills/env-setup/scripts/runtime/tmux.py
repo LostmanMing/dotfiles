@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import base64
 import os
 from pathlib import Path
 import shutil
@@ -10,7 +11,7 @@ import time
 
 from session import PrivateTmux, Report, Unavailable, shell_command
 
-CASES = ("navigation", "path", "yazi", "jump")
+CASES = ("navigation", "clipboard", "path", "yazi", "jump")
 ROOT = Path(__file__).resolve().parents[5]
 
 
@@ -34,6 +35,51 @@ def navigation(session, _):
     session.send(b"\x1ap")
     session.wait(lambda: any(line.strip() == "__PASTE_OK__" for line in session.screen().splitlines()), 8, "prefix paste")
     session.capture("navigation-paste")
+
+
+def clipboard(session, _):
+    marker = 'TMUX_CLIPBOARD_FIXTURE'
+    copied = session.directory / 'clipboard.txt'
+    for attempt in ('keyboard', 'mouse'):
+        if copied.exists():
+            copied.unlink()
+        session.output.clear()
+        if attempt == 'keyboard':
+            session.send(b'\x1a\r')
+            session.wait(lambda: session.tx('display-message', '-p', '-t', session.pane, '#{pane_in_mode}') == '1', 5, 'copy-mode entry')
+            session.send('gg0v$y')
+        else:
+            session.send(b'\x1b[<0;1;1M')
+            session.send(('\x1b[<32;%d;1M' % len(marker)).encode())
+            session.send(('\x1b[<0;%d;1m' % len(marker)).encode())
+        session.wait(lambda: copied.is_file() and copied.read_text() == marker, 8, attempt + ' clipboard pipe')
+        require(session.tx('save-buffer', '-') == marker, attempt + ' did not fill tmux buffer')
+        session.wait(lambda: base64.b64encode(marker.encode()) in session.output, 5, attempt + ' OSC 52 forwarding')
+        expected = '1' if attempt == 'keyboard' else '0'
+        require(session.tx('display-message', '-p', '-t', session.pane, '#{pane_in_mode}') == expected, attempt + ' copy-mode behavior changed')
+        session.capture('clipboard-' + attempt)
+        if attempt == 'keyboard':
+            session.send('q')
+    tool = session.directory / 'bin/pbcopy'
+    tool.write_text('#!/bin/sh\nexit 1\n')
+    tool.chmod(0o700)
+    session.tx('set-buffer', 'previous-buffer-sentinel')
+    session.send(b'\x1a\r')
+    session.wait(lambda: session.tx('display-message', '-p', '-t', session.pane, '#{pane_in_mode}') == '1', 5, 'copy-mode entry')
+    session.send('gg0v$y')
+    require(session.tx('save-buffer', '-') == marker, 'failed clipboard tool lost tmux buffer')
+    require(session.tx('display-message', '-p', '-t', session.pane, '#{pane_in_mode}') == '1', 'failed clipboard tool exited copy-mode')
+    session.send('q')
+    session.tx('set-option', '-g', '@clipboard_cmd', '')
+    session.tx('set-option', '-s', 'copy-command', '')
+    session.tx('set-buffer', 'previous-buffer-sentinel')
+    session.output.clear()
+    session.send(b'\x1a\r')
+    session.wait(lambda: session.tx('display-message', '-p', '-t', session.pane, '#{pane_in_mode}') == '1', 5, 'fallback copy-mode entry')
+    session.send('gg0v$y')
+    require(session.tx('save-buffer', '-') == marker, 'OSC 52-only fallback lost tmux buffer')
+    session.wait(lambda: base64.b64encode(marker.encode()) in session.output, 5, 'OSC 52-only fallback forwarding')
+    session.send('q')
 
 
 def path_picker(session, project):
@@ -107,20 +153,25 @@ def run_case(name, directory, config, binary, real_home, deadline):
     (project / "beta.txt").write_text("file fixture\n")
     env = os.environ.copy()
     env["HOME"] = str(home)
+    wrappers = directory / "bin"
+    wrappers.mkdir()
+    if name == 'clipboard':
+        wrapper = wrappers / 'pbcopy'
+        wrapper.write_text('#!/bin/sh\nexec /bin/cat > ' + shell_command([directory / 'clipboard.txt']) + '\n')
+        wrapper.chmod(0o700)
+        env['PATH'] = str(wrappers) + ':' + env.get('PATH', '')
     yazi_binary = shutil.which("yazi")
     if yazi_binary:
-        wrappers = directory / "bin"
-        wrappers.mkdir()
         wrapper = wrappers / "yazi"
         wrapper.write_text("#!/bin/sh\nexec " + shell_command([yazi_binary, "--cwd-file", directory / "yazi-cwd.txt"]) + ' "$@"\n')
         wrapper.chmod(0o700)
         env["PATH"] = str(wrappers) + ":" + env.get("PATH", "")
         env["VERIFY_YAZI"] = yazi_binary
-    text = "unique_target" if name == "jump" else str(project / "visible-path.txt")
+    text = 'TMUX_CLIPBOARD_FIXTURE' if name == 'clipboard' else "unique_target" if name == "jump" else str(project / "visible-path.txt")
     command = shell_command(["printf", "%s\n", text]) + "; exec /bin/sh -i"
     with PrivateTmux(directory, binary, env, seconds=min(75, max(1, deadline - time.monotonic()))) as session:
         session.start(command, project, config)
-        {"navigation": navigation, "path": path_picker, "yazi": yazi, "jump": jump}[name](session, project)
+        {"navigation": navigation, "clipboard": clipboard, "path": path_picker, "yazi": yazi, "jump": jump}[name](session, project)
         require(session.active() == session.pane, "test did not restore the original pane")
 
 

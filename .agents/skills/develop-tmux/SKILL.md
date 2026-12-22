@@ -27,7 +27,7 @@ argument-hint: <要开发或排查的 tmux 功能>
 ## 验证
 
 1. 运行 `<SKILL_DIR>/scripts/verify.sh`，先完成 shell 语法、隔离 server 加载、重复 source 和关键绑定检查。
-2. 交互验收统一运行 `python3 <DOTFILES_ROOT>/.agents/skills/env-setup/scripts/verify-runtime.py tmux [--cases navigation,path,yazi,jump]`；`verify.sh --interactive` 也调用该入口。脚本自动附着私有 client、发送真实 prefix、捕获界面并清理，不再由 Agent 临时手写 PTY 驱动。
+2. 交互验收统一运行 `python3 <DOTFILES_ROOT>/.agents/skills/env-setup/scripts/verify-runtime.py tmux [--cases navigation,clipboard,path,yazi,jump]`；`verify.sh --interactive` 也调用该入口。脚本自动附着私有 client、发送真实 prefix、捕获界面并清理，不再由 Agent 临时手写 PTY 驱动。
 3. 查看逐项 `report.json` 与截图，覆盖对应正常/取消路径；缺依赖的 exit 2 不算通过。新增 AI picker、状态栏等尚未覆盖场景时，扩展维护中的 `scripts/runtime/tmux.py` 并复跑，不生成临时验证脚本。
 4. 系统剪贴板需在终端外实际粘贴验证；tmux buffer 用 `tmux save-buffer -` 验证。
 5. 最后才在用户许可下 source 活跃 server；不得为升级或验证强杀有工作的 server。

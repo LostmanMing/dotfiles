@@ -109,6 +109,7 @@ assert_binding() {
 
 assert_equal prefix C-z "$(tx show-options -gv prefix)"
 assert_equal set-clipboard on "$(tx show-options -gv set-clipboard)"
+assert_equal copy-command "$(tx show-options -gqv @clipboard_cmd)" "$(tx show-options -sqv copy-command)"
 assert_equal status-justify absolute-centre "$(tx show-options -gv status-justify)"
 assert_binding R source-file
 assert_binding c config-pick.sh
