@@ -120,6 +120,8 @@ tldr --update
 
 **远程复制不到本地时，优先检查 SSH 是否漏了 `-X`**：依赖 X11 转发 + `xclip` 的环境应使用 `ssh -X <目标主机>`（或已有 `ForwardX11 yes` 配置），并在实际 tmux pane 内确认 `DISPLAY` 非空、本地 X server 已启动且开启剪贴板同步。未开启 X11 转发时，`xclip` 无法写入本地剪贴板；不要先认定是 tmux/nvim 配置问题。OSC 52 是独立通路，不依赖 `-X`，仍需保留。
 
+路径选择器的 load-buffer -w 也必须并行调用已检测的本地工具，不能只依赖 OSC 52；取消时两条通路都不改写。status-left 中 pane_current_path 必须用 tmux 的 q 转义，不手工拼单引号。非活动 pane-border-style 为 #5c6370，活动边框保留 #61afef,bold。
+
 `copy-command` 必须同步为 `@clipboard_cmd` 的检测结果（无工具时清空），让默认 MouseDragEnd/DoubleClick/TripleClick 的无参数 copy-pipe 使用同一工具；仅给 y 传命令会漏掉鼠标复制。保持默认鼠标退出行为，y 仍留在 copy-mode。
 
 **为什么 `@clipboard_cmd` 探测必须留着**：曾经删过一次，理由是「`copy-selection` 单独就能发 OSC 52，外部工具多余」。结果那台终端不认 OSC 52 的机器**直接复制不出去**——它一直靠 SSH X11 转发 + `xclip`。**不要再删，也不要按 SSH 排除**（远程恰恰是最需要这条兜底的场景）。
@@ -171,7 +173,7 @@ tldr --update
    帧由 **100ms 时间片取模**（不是自增，10 帧 = 1s 一圈），所以 burst 接力时不会跳帧。**拉起条件按版本分**：3.8+ 只在「busy 且该 server 有 tree-mode 的 pane」时才拉（状态行已不需要它；检测花一次 list-panes、仅在 busy>0 时发生）；旧 server 仍是 busy>0 就拉。旧路径的代价（~10 次 tmux 调用/秒 ≈ 单核 2.5%）只在旧 server 或 3.8 开着 picker 时出现，空闲时零开销。
 5. `choose-tree` 的 `-F` 与 `ai-pick.sh` 的列表图标**都会转**，但走的是两条完全不同的路（别把 picker 当"快照界面"，这里踩过一次误判）：
    - **choose-tree（prefix+s/w）**：读 @ai_spin（A 不能用于 -F）。tmux 在给客户端重绘状态栏时，会顺带对当前窗口里可见的每个 mode 跑一遍 update 钩子（`server-client.c` 的 `server_client_check_modes` → `window_tree_update` → `mode_tree_build`），整份 `-F` 在那时重新展开——burst 的 `refresh-client -S` 每 100ms 触发一次，选择器开着时行首帧以 ~10Hz 更新（3.7c 隔离 server 实测：tree 行首的帧序列连续推进）。3.8 上 burst 由 tree-open 触发（≤2s 就位，3.8-rc2 实测）；没有 burst 时退回按 status-interval 重绘，帧每 2s 变一次——busy 行才显示帧，实际观感无差。
-   - **fzf 列表（prefix+a）**：fzf 没有行级更新，借不到上面那条路；列表是 `--listen`（unix socket）+ 后台每 200ms 把**预生成的行文件** `cat` 进 fzf（async `reload`，命令瞬时所以无竞态）重渲染出来的，**帧在脚本里按 100ms 时间片本地取模**（不读 @ai_spin——3.8 起 burst 只在 tree 打开时跑，读选项会拿到冻帧）。光标必须 `--track --id-nth=3` 按 pane_id 跟踪，否则排序一变（等确认置顶、age 变化）按行号停的光标就选错会话（实测重排后光标跟着 pane_id 走、查询词保留）。**insert（搜索）态暂停 reload**：fzf 每次 reload 重绘输入行都会把终端光标藏一下（实测：慢命令窗口 38ms、纯 cat 仍 19ms；30ms 采样 3s 能捕到 8~16 次），肉眼就是「搜索框一直闪」；a/i// 的绑定 touch 标记文件、esc 的绑定删掉，搜索时列表冻结（回浏览自动继续），修复后实测 0/100 次隐藏。老 fzf 没有 `--id-nth` 时整体退化成静态快照（少一个循环），功能不受损。
+   - **fzf 列表（prefix+a）**：fzf 没有行级更新，借不到上面那条路；列表是 `--listen`（unix socket）+ 后台每秒采集一次状态、每 200ms 把**预生成的行文件** `cat` 进 fzf（async `reload`，命令瞬时所以无竞态）重渲染出来的，**帧在脚本里按 100ms 时间片本地取模**（不读 @ai_spin——3.8 起 burst 只在 tree 打开时跑，读选项会拿到冻帧）。光标必须 `--track --id-nth=3` 按 pane_id 跟踪，否则排序一变（等确认置顶、age 变化）按行号停的光标就选错会话（实测重排后光标跟着 pane_id 走、查询词保留）。**insert（搜索）态暂停 reload**：fzf 每次 reload 重绘输入行都会把终端光标藏一下（实测：慢命令窗口 38ms、纯 cat 仍 19ms；30ms 采样 3s 能捕到 8~16 次），肉眼就是「搜索框一直闪」；a/i// 的绑定 touch 标记文件、esc 的绑定删掉，搜索时列表冻结（回浏览自动继续），修复后实测 0/100 次隐藏。老 fzf 没有 `--id-nth` 时整体退化成静态快照（少一个循环），功能不受损。
 6. 帧字形同样受「East Asian Width = N」约束，换帧集时先确认宽度，别引入 emoji 变体字形。
 
 `@ai_state` 是 pane 作用域选项，但在 **window 作用域会解析到该窗口的活动 pane**，所以 `window-status-format` 直接读得到。会话行读不到（只会解析到活动 pane，对「另一个窗口在等确认」的会话会报错状态），所以会话聚合由 `ai-status.sh` 预先算好写进 `@ai_sess`。

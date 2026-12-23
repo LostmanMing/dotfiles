@@ -27,4 +27,8 @@ selection=$(
 
 [ -n "$selection" ] || exit 0
 printf '%s' "$selection" | tmux load-buffer -w -
+clipboard_cmd=$(tmux show-options -gqv @clipboard_cmd 2>/dev/null || true)
+if [ -n "$clipboard_cmd" ]; then
+    printf '%s' "$selection" | sh -c "$clipboard_cmd" || true
+fi
 tmux display-message "已复制路径: $selection"

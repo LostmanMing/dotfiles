@@ -11,7 +11,7 @@ import time
 
 from session import PrivateTmux, Report, Unavailable, shell_command
 
-CASES = ("navigation", "clipboard", "path", "yazi", "jump")
+CASES = ("navigation", "clipboard", "path", "yazi", "jump", "status", "ai")
 ROOT = Path(__file__).resolve().parents[5]
 
 
@@ -92,6 +92,8 @@ def path_picker(session, project):
     session.send(b"\r")
     session.wait(lambda: {pane[0] for pane in session.panes()} == original, 8, "path popup close")
     require(session.tx("save-buffer", "-") == str(project / "visible-path.txt"), "selected path was not copied")
+    copied = session.directory / 'clipboard.txt'
+    session.wait(lambda: copied.exists() and copied.read_text() == str(project / 'visible-path.txt'), 8, 'path local clipboard fallback')
     session.tx("set-buffer", "cancel-sentinel")
     popup, original = session.popup("f", lambda screen: "路径搜索" in screen)
     session.send("no-such-path-fixture")
@@ -99,6 +101,7 @@ def path_picker(session, project):
     session.send(b"\x1b")
     session.wait(lambda: {pane[0] for pane in session.panes()} == original, 8, "path cancellation")
     require(session.tx("save-buffer", "-") == "cancel-sentinel", "cancellation overwrote the clipboard buffer")
+    require(copied.read_text() == str(project / 'visible-path.txt'), 'path cancellation overwrote the external clipboard')
 
 
 def yazi(session, project):
@@ -134,10 +137,56 @@ def jump(session, _):
     session.wait(lambda: session.tx("display-message", "-p", "-t", session.pane, "#{pane_in_mode}") == "0", 8, "jump cancellation")
 
 
+def status(session, project):
+    target = project / "o'reilly project"
+    target.mkdir()
+    session.output.clear()
+    session.send(shell_command(['cd', target]) + '\r')
+    session.wait(lambda: b"o'reilly project" in session.output, 8, 'quoted directory in attached status bar')
+    (session.directory / 'status-output.txt').write_text(session.output.decode(errors='replace'))
+    require(session.tx('show-options', '-gwv', 'pane-border-style') == 'fg=#5c6370', 'inactive pane border is not muted')
+    require(session.tx('show-options', '-gv', 'pane-active-border-style') == 'fg=#61afef,bold', 'active pane border lost its accent')
+    session.capture('status-quoted-path')
+
+
+def ai(session, _):
+    popup, original = session.popup('a', lambda screen: 'QoderFixture' in screen and '运行中' in screen)
+    samples = session.directory / 'picker-samples.txt'
+    before = len(samples.read_text())
+    frames = set()
+    started = time.monotonic()
+    while time.monotonic() - started < 2.4:
+        session.read(0.1)
+        frames.add(session.screen(popup))
+    count = len(samples.read_text()) - before
+    require(1 <= count <= 3, 'Agent state is not sampled at the intended one-second interval')
+    require(len(frames) >= 3, 'Agent animation stopped refreshing')
+    session.capture('ai-sampling-and-animation', popup)
+    session.send('/')
+    session.send('Qoder')
+    before = len(samples.read_text())
+    started = time.monotonic()
+    while time.monotonic() - started < 1.2:
+        session.read(0.1)
+    require(len(samples.read_text()) == before, 'Agent sampling did not pause while searching')
+    session.send(b'\x1b')
+    session.send('q')
+    session.wait(lambda: {pane[0] for pane in session.panes()} == original, 8, 'Agent picker cancellation')
+
+
 def run_case(name, directory, config, binary, real_home, deadline):
     if time.monotonic() >= deadline:
         raise RuntimeError("suite deadline exceeded")
     directory.mkdir()
+    if name == 'ai':
+        config_copy = directory / 'tmux-config'
+        shutil.copytree(config.parent, config_copy)
+        original_script = config_copy / 'scripts/ai-panes-source.sh'
+        shutil.copy2(config_copy / 'scripts/ai-panes.sh', original_script)
+        (config_copy / 'scripts/ai-panes.sh').write_text('#!/bin/bash\n[ -z "${VERIFY_PICKER_SAMPLE:-}" ] || printf x >> ' + shell_command([directory / 'picker-samples.txt']) + '\nexec ' + shell_command([original_script]) + '\n')
+        picker = config_copy / 'scripts/ai-pick.sh'
+        picker.write_text(picker.read_text().replace('"$dir/ai-panes.sh" | awk', 'VERIFY_PICKER_SAMPLE=1 "$dir/ai-panes.sh" | awk'))
+        config = config_copy / config.name
     home = directory / "home"
     (home / ".config").mkdir(parents=True)
     (home / ".config/tmux").symlink_to(config.parent, target_is_directory=True)
@@ -155,7 +204,7 @@ def run_case(name, directory, config, binary, real_home, deadline):
     env["HOME"] = str(home)
     wrappers = directory / "bin"
     wrappers.mkdir()
-    if name == 'clipboard':
+    if name in ('clipboard', 'path'):
         wrapper = wrappers / 'pbcopy'
         wrapper.write_text('#!/bin/sh\nexec /bin/cat > ' + shell_command([directory / 'clipboard.txt']) + '\n')
         wrapper.chmod(0o700)
@@ -168,10 +217,11 @@ def run_case(name, directory, config, binary, real_home, deadline):
         env["PATH"] = str(wrappers) + ":" + env.get("PATH", "")
         env["VERIFY_YAZI"] = yazi_binary
     text = 'TMUX_CLIPBOARD_FIXTURE' if name == 'clipboard' else "unique_target" if name == "jump" else str(project / "visible-path.txt")
-    command = shell_command(["printf", "%s\n", text]) + "; exec /bin/sh -i"
+    title = shell_command(['printf', '%s', '\x1b]0;QoderFixture | Working\x07']) + '; ' if name == 'ai' else ''
+    command = title + shell_command(["printf", "%s\n", text]) + "; exec /bin/sh -i"
     with PrivateTmux(directory, binary, env, seconds=min(75, max(1, deadline - time.monotonic()))) as session:
         session.start(command, project, config)
-        {"navigation": navigation, "clipboard": clipboard, "path": path_picker, "yazi": yazi, "jump": jump}[name](session, project)
+        {"navigation": navigation, "clipboard": clipboard, "path": path_picker, "yazi": yazi, "jump": jump, "status": status, "ai": ai}[name](session, project)
         require(session.active() == session.pane, "test did not restore the original pane")
 
 

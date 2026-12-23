@@ -19,7 +19,7 @@ from session import PrivateTmux, Report, Unavailable, shell_command
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parents[4]
-CASES = ("parsers", "lsp", "hover", "python-dap", "notifications", "plugin-notifications", "lsp-progress", "search", "search-benchmark")
+CASES = ("parsers", "lsp", "hover", "python-dap", "notifications", "plugin-notifications", "lsp-progress", "search", "editing", "theme", "quit-safety", "folds", "search-benchmark")
 SERVERS = {
     "lua_ls": ("lua-language-server", "sample.lua"),
     "bashls": ("bash-language-server", "sample.sh"),
@@ -37,6 +37,10 @@ FIXTURES = {
     "sample.sh": '#!/usr/bin/env bash\nvalue=42\nprintf "%s\\n" "$value"\n',
     "sample.py": "value = 40\nvalue += 2\nprint(value)\n",
     "sample.c": "int main(void) {\n    int value = 42;\n    return value == 42 ? 0 : 1;\n}\n",
+    "definition.c": "int meaning(void) { return 42; }\nint main(void) { return meaning(); }\n",
+    "multicursor.txt": "first\nsecond\nthird\n",
+    "folds.lua": "local function first()\n    local value = 42\n    return value\nend\n\nlocal function second()\n    return first()\nend\n",
+    "folds.py": "def first():\n    value = 42\n    return value\n\ndef second():\n    return first()\n",
     "CMakeLists.txt": "cmake_minimum_required(VERSION 3.15)\nproject(env_probe C)\nadd_executable(env_probe sample.c)\n",
     "sample.md": "# Runtime fixture\n\nVerified text.\n",
     "sample.json": '{"value": 42}\n',
@@ -459,6 +463,161 @@ class Neovim:
             self.session.capture('search-file-opened')
             self.rpc("_G.env_verify_prepare('sample.txt', 1, 0)")
 
+    def editing(self):
+        self.rpc("_G.env_verify_prepare('multicursor.txt', 1, 0)")
+        if self.rpc("vim.fn.maparg('[C','n')") != '':
+            raise RuntimeError('native previous-multicursor key is still mapped')
+        self.session.send('QjQj[C')
+        self.wait(lambda: self.rpc('vim.api.nvim_win_get_cursor(0)[1]') == '2', 8, 'native previous multicursor')
+        self.session.capture('native-multicursor-navigation')
+        self.session.send(' um')
+        self.wait(lambda: self.rpc("#vim.api.nvim_buf_get_extmarks(0,vim.api.nvim_create_namespace('nvim.multicursor'),0,-1,{})") == '0', 8, 'multicursor cleanup')
+        self.rpc("_G.env_verify_prepare('definition.c', 2, 24)")
+        self.wait(lambda: self.rpc("(function() local c=vim.lsp.get_clients({bufnr=0,name='clangd'})[1]; return c and c.initialized and 1 or 0 end)()") == '1', 20, 'clangd definition attachment')
+        command = json.loads(self.rpc("vim.json.encode(vim.lsp.get_clients({bufnr=0,name='clangd'})[1].config.cmd)"))
+        if not Path(command[0]).is_absolute() or '--compile-commands-dir=build' in command:
+            raise RuntimeError('clangd binary/database configuration was not corrected')
+        workers = next(int(item[3:]) for item in command if item.startswith('-j='))
+        if not 1 <= workers <= 8:
+            raise RuntimeError('clangd workers are not bounded')
+        window_count = "#vim.tbl_filter(function(w) return vim.api.nvim_win_get_config(w).relative == '' end,vim.api.nvim_tabpage_list_wins(0))"
+        windows = int(self.rpc(window_count))
+        self.session.send('gD')
+        self.wait(lambda: int(self.rpc(window_count)) == windows + 1 and self.rpc('vim.api.nvim_win_get_cursor(0)[1]') == '1', 12, 'real gD split definition')
+        self.session.capture('split-definition')
+        self.session.send(b'\x17c')
+        self.rpc("_G.env_verify_prepare('sample.txt', 1, 0)")
+
+    def theme(self):
+        self.rpc("_G.env_verify_prepare('sample.txt', 1, 0)")
+        original = self.rpc('vim.g.colors_name')
+        normal = self.rpc('vim.api.nvim_get_current_win()')
+        theme_file = self.directory / 'state/nvim/theme'
+        before = theme_file.read_text() if theme_file.exists() else None
+        self.session.send(' T')
+        self.wait(lambda: self.rpc("vim.bo.filetype == 'TelescopePrompt' and 1 or 0") == '1', 8, 'theme picker')
+        self.session.send('onelight')
+        if self.rpc('vim.g.colors_name') != original:
+            raise RuntimeError('theme picker unexpectedly previews on movement')
+        self.session.send(b'\x1b')
+        self.session.send(b'\x1b')
+        self.wait(lambda: self.rpc('vim.api.nvim_get_current_win()') == normal, 8, 'theme cancellation focus')
+        if self.rpc('vim.g.colors_name') != original or (theme_file.read_text() if theme_file.exists() else None) != before:
+            raise RuntimeError('theme cancellation changed theme or persistence')
+        self.session.send(' T')
+        self.wait(lambda: self.rpc("vim.bo.filetype == 'TelescopePrompt' and 1 or 0") == '1', 8, 'theme acceptance picker')
+        self.session.send('onelight')
+        self.wait(lambda: self.rpc("require('telescope.actions.state').get_selected_entry().value") == 'onelight', 8, 'filtered light theme selection')
+        self.session.send(b'\r')
+        self.wait(lambda: self.rpc('vim.g.colors_name') == 'onelight' and self.rpc('vim.o.background') == 'light', 8, 'accepted light theme')
+        self.wait(lambda: theme_file.exists() and theme_file.read_text() == 'onelight:light', 8, 'theme persistence')
+        self.wait(lambda: self.rpc("require('config.theme').palette.bg_main == ('#%06x'):format(vim.api.nvim_get_hl(0,{name='Normal',link=false}).bg) and 1 or 0") == '1', 8, 'theme surface derivation')
+        self.session.capture('theme-light-statusline')
+        self.session.send(' T')
+        self.wait(lambda: self.rpc("vim.bo.filetype == 'TelescopePrompt' and 1 or 0") == '1', 8, 'restore theme picker')
+        self.session.send(original)
+        self.wait(lambda: self.rpc("require('telescope.actions.state').get_selected_entry().value") == original, 8, 'filtered original theme selection')
+        self.session.send(b'\r')
+        self.wait(lambda: self.rpc('vim.g.colors_name') == original and self.rpc('vim.api.nvim_get_current_win()') == normal, 8, 'original theme restored')
+        self.session.capture('theme-restored-statusline')
+        config = json.loads(self.rpc("(function() local s=require('lualine').get_config().sections; return vim.json.encode({path=s.lualine_c[1].path,error=s.lualine_x[1].symbols.error}) end)()"))
+        if config['path'] != 0 or config['error'] != 'E:':
+            raise RuntimeError('statusline path/diagnostics presentation changed unexpectedly')
+        if self.rpc("require('dropbar.configs').opts.sources.path.max_depth") != '2':
+            raise RuntimeError('breadcrumb depth is not capped')
+
+    def quit_safety(self):
+        directory = self.directory / 'quit-check'
+        directory.mkdir()
+        shutil.copytree(self.directory / 'project', directory / 'project')
+        (directory / 'request.json').write_text(json.dumps({'servers': [], 'skips': {}, 'parsers': []}))
+        env = self.session.env.copy()
+        env['ENV_VERIFY_ROOT'] = str(directory)
+        command = shell_command([self.binary, '-n', '-i', 'NONE', '--listen', directory / 'nvim.sock', '--cmd', 'lua dofile(vim.env.ENV_RUNTIME_BOOTSTRAP)', '+lua dofile(vim.env.ENV_RUNTIME_DRIVER)'])
+        with PrivateTmux(directory, self.session.binary, env, seconds=75) as session:
+            nvim = Neovim(session, self.binary, directory)
+            session.start(command, directory / 'project')
+            nvim.ready(0)
+            nvim.rpc("(function() _G.env_verify_prepare('sample.txt',1,0); vim.api.nvim_clear_autocmds({group='AutoSave'}); return 1 end)()")
+            bad = nvim.rpc("(function() local b=vim.api.nvim_create_buf(true,false); vim.api.nvim_buf_set_name(b,vim.env.ENV_VERIFY_ROOT..'/project/missing/save.txt'); vim.api.nvim_buf_set_lines(b,0,-1,false,{'UNSAVED_FIXTURE'}); return b end)()")
+            nvim.rpc("(function() for _,b in ipairs(vim.api.nvim_list_bufs()) do vim.bo[b].buflisted = b == vim.api.nvim_get_current_buf() end; return 1 end)()")
+            session.send('q')
+            nvim.wait(lambda: '保存失败，已取消关闭' in nvim.ui2('msg')['text'], 8, 'hidden write failure blocks quit')
+            if nvim.rpc('vim.bo[%s].modified and 1 or 0' % bad) != '1':
+                raise RuntimeError('hidden unsaved content was discarded')
+            session.capture('quit-hidden-save-failed')
+            nvim.rpc('(function() vim.api.nvim_set_current_buf(%s); vim.bo[%s].buflisted=true; return 1 end)()' % (bad, bad))
+            session.send('q')
+            nvim.wait(lambda: nvim.rpc('vim.api.nvim_get_current_buf()') == bad and nvim.rpc('vim.bo.modified and 1 or 0') == '1', 8, 'current write failure blocks close')
+            session.send(' \tn')
+            nvim.wait(lambda: nvim.rpc('vim.fn.tabpagenr("$")') == '2', 8, 'tab close fixture')
+            nvim.rpc('vim.api.nvim_set_current_buf(%s)' % bad)
+            session.send(' \td')
+            if nvim.rpc('vim.fn.tabpagenr("$")') != '2' or nvim.rpc('vim.bo.modified and 1 or 0') != '1':
+                raise RuntimeError('tab closed despite failed write')
+            session.capture('quit-tab-save-failed')
+            nvim.rpc("vim.api.nvim_buf_set_name(0,vim.env.ENV_VERIFY_ROOT..'/project/recovered.txt')")
+            session.send(' \td')
+            nvim.wait(lambda: nvim.rpc('vim.fn.tabpagenr("$")') == '1', 8, 'successful tab save and close')
+            if (directory / 'project/recovered.txt').read_text() != 'UNSAVED_FIXTURE\n':
+                raise RuntimeError('successful tab close did not persist content')
+            nvim.rpc("(function() vim.api.nvim_set_current_buf(%s); vim.bo.readonly=true; vim.api.nvim_buf_set_lines(0,0,-1,false,{'READ_ONLY_FIXTURE'}); return 1 end)()" % bad)
+            session.send('q')
+            if nvim.rpc('vim.bo.modified and 1 or 0') != '1' or nvim.rpc('vim.api.nvim_get_current_buf()') != bad:
+                raise RuntimeError('read-only modified file was not protected')
+            session.capture('quit-readonly-preserved')
+            nvim.rpc("(function() vim.bo.readonly=false; _G.env_verify_prepare('sample.txt',1,0); local b=vim.api.nvim_create_buf(false,false); vim.api.nvim_buf_set_lines(b,0,-1,false,{'UNNAMED_FIXTURE'}); _G.env_unnamed=b; for _,v in ipairs(vim.api.nvim_list_bufs()) do vim.bo[v].buflisted=v==vim.api.nvim_get_current_buf() end; return 1 end)()")
+            session.send('q')
+            if not Path(nvim.socket).exists() or nvim.rpc('vim.bo[_G.env_unnamed].modified and 1 or 0') != '1':
+                raise RuntimeError('unnamed unsaved content was discarded')
+            session.capture('quit-unnamed-preserved')
+            nvim.rpc("(function() vim.bo[_G.env_unnamed].modified=false; vim.api.nvim_buf_delete(_G.env_unnamed,{}); return 1 end)()")
+            session.send(b'\x1b')
+            nvim.rpc("(function() _G.env_verify_prepare('sample.txt',1,0); for _,b in ipairs(vim.api.nvim_list_bufs()) do vim.bo[b].buflisted=b==vim.api.nvim_get_current_buf() end; vim.api.nvim_buf_set_lines(0,0,-1,false,{'QUIT_SUCCESS_FIXTURE'}); return 1 end)()")
+            session.send('q')
+            session.wait(lambda: not Path(nvim.socket).exists(), 8, 'successful final quit')
+            if (directory / 'project/sample.txt').read_text() != 'QUIT_SUCCESS_FIXTURE\n':
+                raise RuntimeError('final quit did not save modified file')
+
+    def folds(self):
+        def fold_state():
+            return json.loads(self.rpc("vim.json.encode({method=vim.wo.foldmethod,expression=vim.wo.foldexpr,enabled=vim.wo.foldenable,level=vim.wo.foldlevel,levels=vim.tbl_map(vim.fn.foldlevel,{1,2,3,4}),closed=vim.fn.foldclosed(1),error=vim.v.errmsg})"))
+
+        for filename in ('sample.c', 'folds.lua', 'folds.py'):
+            self.rpc('_G.env_verify_prepare(%s,1,0)' % json.dumps(filename))
+            before = fold_state()
+            (self.directory / (filename + '.fold-state.json')).write_text(json.dumps(before, indent=2))
+            if before['method'] != 'expr' or before['expression'] != 'v:lua.vim.treesitter.foldexpr()':
+                raise RuntimeError('Treesitter fold options missing in ' + filename)
+            if not before['enabled'] or before['closed'] != -1 or before['level'] != 99:
+                raise RuntimeError('folding is not enabled with files initially expanded: ' + filename)
+            self.wait(lambda: fold_state()['levels'][0] > 0, 8, 'Treesitter fold levels in ' + filename)
+            self.rpc("(function() vim.v.errmsg=''; return 1 end)()")
+            self.session.send('za')
+            self.wait(lambda: fold_state()['closed'] == 1, 8, 'za closes function in ' + filename)
+            self.session.capture('fold-closed-' + filename)
+            if 'E490' in fold_state()['error']:
+                raise RuntimeError('za could not find a function fold in ' + filename)
+            self.session.send('za')
+            self.wait(lambda: fold_state()['closed'] == -1, 8, 'za reopens function in ' + filename)
+            self.session.capture('fold-open-' + filename)
+        self.rpc("(function() _G.env_verify_prepare('folds.lua',5,0); vim.v.errmsg=''; return 1 end)()")
+        self.session.send('za')
+        if 'E490' not in self.rpc('vim.v.errmsg'):
+            raise RuntimeError('native no-fold feedback was unexpectedly suppressed')
+        self.session.send(b'\x1b')
+        self.rpc("_G.env_verify_prepare('folds.lua',1,0)")
+        window_count = '#vim.tbl_filter(function(w) return vim.api.nvim_win_get_config(w).relative == "" end,vim.api.nvim_tabpage_list_wins(0))'
+        before = int(self.rpc(window_count))
+        self.session.send('\\')
+        self.wait(lambda: int(self.rpc(window_count)) == before + 1, 8, 'fold split')
+        if fold_state()['method'] != 'expr' or not fold_state()['enabled']:
+            raise RuntimeError('new split lost Treesitter folding')
+        self.session.send('za')
+        self.wait(lambda: fold_state()['closed'] == 1, 8, 'folding works in new split')
+        self.session.send(b'\x17c')
+        self.rpc("_G.env_verify_prepare('sample.txt',1,0)")
+
     def search_benchmark(self, project, repeats):
         fcntl.ioctl(self.session.fd, termios.TIOCSWINSZ, struct.pack('HHHH', 45, 160, 0, 0))
         self.wait(lambda: self.rpc('vim.o.columns') == '160', 8, 'benchmark terminal resize')
@@ -621,6 +780,14 @@ def main():
                 report.case(case, lambda: nvim.lsp_progress(args.data))
             elif case == 'search':
                 report.case(case, nvim.search)
+            elif case == 'editing':
+                report.case(case, nvim.editing)
+            elif case == 'theme':
+                report.case(case, nvim.theme)
+            elif case == 'quit-safety':
+                report.case(case, nvim.quit_safety)
+            elif case == 'folds':
+                report.case(case, nvim.folds)
             elif case == 'search-benchmark':
                 report.case(case, lambda: nvim.search_benchmark(args.search_project.resolve(), args.search_repeats))
         try:

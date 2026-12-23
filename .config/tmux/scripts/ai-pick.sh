@@ -166,11 +166,16 @@ if command -v curl >/dev/null 2>&1 && fzf --help 2>/dev/null | grep -q -- '--id-
     live_args=(--track --id-nth=3 --listen="$state/live.sock")
     (
         while [ ! -S "$state/live.sock" ]; do sleep 0.05; done
+        ticks=0
         while :; do
             sleep 0.2
             [ -e "$state/insert" ] && continue
-            snapshot > "$state/panes.tmp" 2>/dev/null || continue
-            mv "$state/panes.tmp" "$state/panes"
+            ticks=$(( (ticks + 1) % 5 ))
+            # 状态采集每秒一次；动画仍按 200ms 渲染，搜索模式保持冻结。
+            if [ "$ticks" -eq 0 ]; then
+                snapshot > "$state/panes.tmp" 2>/dev/null || continue
+                mv "$state/panes.tmp" "$state/panes"
+            fi
             render_rows "$state" > "$state/rows.live" 2>/dev/null
             mv "$state/rows.live" "$state/rows"
             # 模糊搜索时停止推送，避免刷新藏起输入光标；空快照也更新以移除已退出的 Agent。
