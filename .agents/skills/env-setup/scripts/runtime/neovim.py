@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 import argparse
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import site
+import statistics
+import struct
 import subprocess
 import sys
+import termios
 import tempfile
 import time
 
@@ -15,7 +19,7 @@ from session import PrivateTmux, Report, Unavailable, shell_command
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parents[4]
-CASES = ("parsers", "lsp", "hover", "python-dap", "notifications", "plugin-notifications", "lsp-progress")
+CASES = ("parsers", "lsp", "hover", "python-dap", "notifications", "plugin-notifications", "lsp-progress", "search", "search-benchmark")
 SERVERS = {
     "lua_ls": ("lua-language-server", "sample.lua"),
     "bashls": ("bash-language-server", "sample.sh"),
@@ -403,10 +407,139 @@ class Neovim:
         if self.rpc('vim.api.nvim_get_current_win()') != normal:
             raise RuntimeError('interactive prompt did not restore editor focus')
 
+    def search(self):
+        self.rpc("_G.env_verify_prepare('sample.txt', 1, 0)")
+        normal = self.rpc('vim.api.nvim_get_current_win()')
+        with tempfile.TemporaryDirectory(prefix='nvim-search-fixture.') as path:
+            project = Path(path).resolve()
+            (project / '.gitignore').write_text('ignored/\n')
+            (project / 'ignored').mkdir()
+            (project / 'ignored/ignored-target.txt').write_text('SEARCH_FIXTURE_NEEDLE\n')
+            (project / 'visible-target.txt').write_text('SEARCH_FIXTURE_NEEDLE\n')
+            (project / '.hidden-target.txt').write_text('SEARCH_FIXTURE_NEEDLE\n')
+            self.rpc('vim.cmd.lcd(%s)' % json.dumps(path))
+
+            def picker():
+                return json.loads(self.rpc("(function() local p=require('telescope.actions.state').get_current_picker(vim.api.nvim_get_current_buf()); if not p or not p.manager then return '[]' end; local r={}; for e in p.manager:iter() do r[#r+1]=e.filename or e.value end; return vim.json.encode(r) end)()"))
+
+            def close():
+                self.session.send(b'\x1b')
+                self.wait(lambda: self.rpc('vim.api.nvim_get_current_win()') == normal, 8, 'search cancellation restored focus')
+
+            for repository in (False, True):
+                if repository:
+                    subprocess.run(['git', 'init', '-q', path], check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    (project / '.git/search-object.txt').write_text('SEARCH_FIXTURE_NEEDLE\n')
+                self.session.send(' ff')
+                self.wait(lambda: self.rpc("vim.bo.filetype == 'TelescopePrompt' and 1 or 0") == '1', 8, 'public ff picker')
+                self.wait(lambda: any('visible-target.txt' in str(p) for p in picker()), 8, 'ff visible target')
+                self.session.send('i' + 'target')
+                self.wait(lambda: len(picker()) == 2, 8, 'ff ignores build and git metadata')
+                entries = picker()
+                if any('ignored/' in str(p) or '.git/' in str(p) for p in entries) or not any('.hidden-target.txt' in str(p) for p in entries):
+                    raise RuntimeError('ff hidden/ignore behavior changed')
+                self.session.capture('search-ff-' + ('git' if repository else 'non-git'))
+                self.session.send(b'\x1b')
+                close()
+                self.session.send(' fg')
+                self.wait(lambda: self.rpc("vim.bo.filetype == 'TelescopePrompt' and 1 or 0") == '1', 8, 'public fg picker')
+                self.session.send('iSEARCH_FIXTURE_NEEDLE')
+                self.wait(lambda: len(picker()) == 2, 8, 'fg applies the same ignore rules')
+                if any('ignored/' in str(p) or '.git/' in str(p) for p in picker()):
+                    raise RuntimeError('fg displayed ignored content')
+                self.session.capture('search-fg-' + ('git' if repository else 'non-git'))
+                self.session.send(b'\x1b')
+                close()
+            self.session.send(' ff')
+            self.wait(lambda: self.rpc("vim.bo.filetype == 'TelescopePrompt' and 1 or 0") == '1', 8, 'ff acceptance picker')
+            self.session.send('ivisible-target')
+            self.wait(lambda: len(picker()) == 1, 8, 'ff unique selection')
+            self.session.send(b'\r')
+            self.wait(lambda: self.rpc('vim.api.nvim_buf_get_name(0)') == str(project / 'visible-target.txt'), 8, 'ff opens selected file')
+            self.session.capture('search-file-opened')
+            self.rpc("_G.env_verify_prepare('sample.txt', 1, 0)")
+
+    def search_benchmark(self, project, repeats):
+        fcntl.ioctl(self.session.fd, termios.TIOCSWINSZ, struct.pack('HHHH', 45, 160, 0, 0))
+        self.wait(lambda: self.rpc('vim.o.columns') == '160', 8, 'benchmark terminal resize')
+        self.rpc("_G.env_verify_prepare('sample.txt', 1, 0)")
+        self.rpc("vim.cmd.lcd(%s)" % json.dumps(str(project)))
+        results = {'project': str(project), 'rg': [], 'telescope': []}
+        revision = subprocess.run(['git', '-C', str(project), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=10)
+        results['revision'] = revision.stdout.strip() if revision.returncode == 0 else None
+        telescope = self.directory / 'data/nvim/lazy/telescope.nvim'
+        revision = subprocess.run(['git', '-C', str(telescope), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=10)
+        results['telescope_revision'] = revision.stdout.strip() if revision.returncode == 0 else None
+
+        def persist():
+            (self.directory / 'search-benchmark.json').write_text(json.dumps(results, indent=2))
+
+        def state():
+            path = self.directory / 'search-state.json'
+            return json.loads(path.read_text()) if path.is_file() else {}
+
+        def run_rg(label, arguments):
+            timings = []
+            count = 0
+            for _ in range(repeats):
+                started = time.perf_counter()
+                completed = subprocess.run(arguments, cwd=project, env=self.session.env, capture_output=True, timeout=30)
+                timings.append((time.perf_counter() - started) * 1000)
+                if completed.returncode not in (0, 1):
+                    raise RuntimeError('rg benchmark failed: ' + label)
+                count = len(completed.stdout.splitlines())
+            results['rg'].append({'label': label, 'ms': timings, 'median_ms': statistics.median(timings), 'lines': count, 'command': arguments})
+            persist()
+            print('RG ' + label + ' median_ms=' + str(round(statistics.median(timings), 2)) + ' lines=' + str(count), flush=True)
+
+        run_rg('ff.current', ['rg', '--files', '--color', 'never', '--hidden'])
+        run_rg('ff.early-ignore', ['rg', '--files', '--color', 'never', '--hidden', '--glob', '!**/.git/**', '--no-require-git'])
+        for query in ('include', 'msinsight', '__QODER_BENCHMARK_NO_MATCH_6B59__'):
+            run_rg('fg.' + query, ['rg', '--color=never', '--no-heading', '--with-filename', '--line-number', '--column', '--smart-case', '--hidden', '--glob', '!**/.git/*', '--', query])
+
+        def measure(key, label, query=None):
+            self.rpc('_G.env_verify_search_arm(%s, "open")' % json.dumps(label))
+            self.session.send(' ' + key)
+            self.wait(lambda: state().get('ui_ms') is not None, 10, label + ' picker opened')
+            self.wait(lambda: any(c.get('complete_ms') is not None for c in state().get('cycles', [])), 30, label + ' initial results')
+            if query:
+                self.session.send('i')
+                self.rpc('_G.env_verify_search_arm(%s, "query")' % json.dumps(label))
+                self.session.send(query)
+                self.wait(lambda: any(c.get('query') == query and c.get('complete_ms') is not None for c in state().get('cycles', [])), 30, label + ' query results')
+            measured = state()
+            cycle = next(c for c in reversed(measured['cycles']) if c.get('query') == (query or '') and c.get('complete_ms') is not None)
+            record = {'label': label, 'ui_ms': measured['ui_ms'], **cycle}
+            results['telescope'].append(record)
+            persist()
+            if query != '__QODER_BENCHMARK_NO_MATCH_6B59__':
+                self.wait(lambda: int(self.rpc("(function() local p=require('telescope.actions.state').get_current_picker(vim.api.nvim_get_current_buf()); return p and p.manager:num_results() or 0 end)()")) > 0, 8, label + ' visible results')
+            self.session.capture(label)
+            print('TELESCOPE ' + label + ' ui_ms=' + str(round(record['ui_ms'], 2)) + ' complete_ms=' + str(round(record['complete_ms'], 2)) + ' entries=' + str(record['entries']), flush=True)
+            if query:
+                self.session.send(b'\x1b')
+            self.session.send(b'\x1b')
+            self.wait(lambda: self.rpc("vim.bo.filetype ~= 'TelescopePrompt' and 1 or 0") == '1', 8, label + ' picker closed')
+
+        measure('ff', 'ff.cold')
+        for index in range(repeats):
+            measure('ff', 'ff.warm.' + str(index))
+        for index in range(repeats):
+            measure('ff', 'ff.fuzzy.' + str(index), 'CMake')
+        for query in ('include', 'msinsight', '__QODER_BENCHMARK_NO_MATCH_6B59__'):
+            for index in range(repeats):
+                measure('fg', 'fg.' + query + '.' + str(index), query)
+        self.rpc("(function() local c=require('telescope.config'); for _,name in ipairs({'find_files','live_grep'}) do c.pickers[name].preview={hide_on_startup=true} end; return 1 end)()")
+        for index in range(repeats):
+            measure('ff', 'ff.no-preview.' + str(index))
+        for index in range(repeats):
+            measure('fg', 'fg.no-preview.' + str(index), 'include')
+        persist()
+
 
 def main():
     parser = argparse.ArgumentParser(description="Verify real Neovim UI/LSP/DAP in a private attached tmux with isolated, non-installing runtime copies.")
-    parser.add_argument("--cases", default=",".join(CASES))
+    parser.add_argument("--cases", default=",".join(case for case in CASES if case != 'search-benchmark'))
     parser.add_argument("--servers", default=",".join(SERVERS))
     parser.add_argument("--parsers", default=",".join(PARSERS))
     parser.add_argument("--config", type=Path, default=ROOT / ".config/nvim")
@@ -415,11 +548,23 @@ def main():
     parser.add_argument("--tmux-bin", default=os.environ.get("TMUX_BIN", "tmux"))
     parser.add_argument("--keep-runtime", action="store_true")
     parser.add_argument("--list-cases", action="store_true")
+    parser.add_argument("--search-project", type=Path)
+    parser.add_argument("--search-repeats", type=int, default=3)
+    parser.add_argument("--telescope-source", type=Path)
     args = parser.parse_args()
     if args.list_cases:
         print(",".join(CASES))
         return 0
     cases = names(args.cases, CASES, parser)
+    if args.telescope_source and not (args.telescope_source / 'lua/telescope/init.lua').is_file():
+        parser.error('--telescope-source must point to a Telescope checkout')
+    if 'search-benchmark' in cases:
+        if not args.search_project or not args.search_project.is_dir():
+            parser.error('search-benchmark requires --search-project pointing to an existing checkout')
+        if not 1 <= args.search_repeats <= 5:
+            parser.error('--search-repeats must be between 1 and 5')
+        if not shutil.which('rg'):
+            raise Unavailable('ripgrep is required for search-benchmark')
     servers = names(args.servers, SERVERS, parser)
     languages = names(args.parsers, PARSERS, parser)
     if not shutil.which(args.nvim_bin) or not shutil.which(args.tmux_bin) or not (args.config / "init.lua").is_file():
@@ -442,6 +587,12 @@ def main():
     print("ARTIFACTS " + str(directory), flush=True)
     report = Report(directory)
     env = prepare(directory, args.config.resolve(), args.data.resolve(), cases, servers, languages)
+    if args.telescope_source:
+        telescope_copy = directory / 'data/nvim/lazy/telescope.nvim'
+        shutil.rmtree(telescope_copy)
+        snapshot(args.telescope_source.resolve(), telescope_copy)
+    if 'search-benchmark' in cases:
+        env['ENV_SEARCH_PROJECT'] = str(args.search_project.resolve())
     count = len(json.loads((directory / "request.json").read_text())["servers"])
     command = shell_command([args.nvim_bin, "-n", "-i", "NONE", "--listen", directory / "nvim.sock", "--cmd", "lua dofile(vim.env.ENV_RUNTIME_BOOTSTRAP)", "+lua dofile(vim.env.ENV_RUNTIME_DRIVER)"])
     with PrivateTmux(directory, args.tmux_bin, env, seconds=220) as session:
@@ -468,6 +619,10 @@ def main():
                 report.case(case, lambda: nvim.plugin_notifications(args.data))
             elif case == "lsp-progress":
                 report.case(case, lambda: nvim.lsp_progress(args.data))
+            elif case == 'search':
+                report.case(case, nvim.search)
+            elif case == 'search-benchmark':
+                report.case(case, lambda: nvim.search_benchmark(args.search_project.resolve(), args.search_repeats))
         try:
             nvim.rpc("package.loaded.dap and package.loaded.dap.terminate()")
         except (RuntimeError, subprocess.SubprocessError):

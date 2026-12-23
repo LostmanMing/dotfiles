@@ -48,7 +48,7 @@ argument-hint: <要开发或排查的 Neovim 功能>
 
 1. 读取 `<ROOT>/skills/verify-nvim-config/SKILL.md`。
 2. 运行 `<ROOT>/skills/verify-nvim-config/verify.sh [受影响的 Lua 文件...]`；并行安装可通过 `NVIM_BIN` 指定目标二进制，无需先改 PATH。脚本兼容 Bash 3.2；这是语法与启动烟测，不是最终交互验证。
-3. 交互验收统一运行 `python3 <DOTFILES_ROOT>/.agents/skills/env-setup/scripts/verify-runtime.py nvim --config <ROOT> [--cases parsers,lsp,hover,python-dap,notifications,plugin-notifications,lsp-progress]`；用 `--servers`、`--parsers` 或 `--nvim-bin` 聚焦目标。脚本准备隔离资源副本，自动使用真实 attached client 和公开 `K`/`db`/`dc` 键，输出结果与截图；不再手写临时 Lua/Python 驱动或重复复制资源。
+3. 交互验收统一运行 `python3 <DOTFILES_ROOT>/.agents/skills/env-setup/scripts/verify-runtime.py nvim --config <ROOT> [--cases parsers,lsp,hover,python-dap,notifications,plugin-notifications,lsp-progress,search]`；用 `--servers`、`--parsers` 或 `--nvim-bin` 聚焦目标。脚本准备隔离资源副本，自动使用真实 attached client 和公开 `K`/`db`/`dc` 键，输出结果与截图；不再手写临时 Lua/Python 驱动或重复复制资源。
 4. 新增补全、文件树、多光标等尚未覆盖场景时，扩展维护中的 `scripts/runtime/neovim.py`/Lua 资源并复跑；不能只 `require()` 内部模块。LLDB 与系统剪贴板未由默认脚本覆盖，必须保持未验收状态。
 5. 检查 `report.json`、退出码和 diff；0 才表示所选项通过，1 为失败，2 为缺依赖/跳过，均须如实报告。
 

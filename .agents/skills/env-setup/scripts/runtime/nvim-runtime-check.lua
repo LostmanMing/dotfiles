@@ -78,6 +78,105 @@ _G.env_verify_dap = function()
     end
     return 1
 end
+local search = { cycles = {} }
+local function search_save()
+    local temporary = root .. "/search-state.tmp"
+    local descriptor = assert(vim.uv.fs_open(temporary, "w", 384))
+    assert(vim.uv.fs_write(descriptor, vim.json.encode(search), 0))
+    assert(vim.uv.fs_close(descriptor))
+    assert(vim.uv.fs_rename(temporary, root .. "/search-state.json"))
+end
+local function search_ms(started)
+    return (vim.uv.hrtime() - started) / 1e6
+end
+_G.env_verify_search_arm = function(label, phase)
+    search.label = label
+    search.armed = phase
+    if phase == "open" then
+        search.cycles = {}
+        search.ui_ms = nil
+        search.started = nil
+    end
+    search_save()
+    return 1
+end
+if vim.env.ENV_SEARCH_PROJECT then
+    vim.on_key(function(_, typed)
+        if search.armed and typed ~= "" then
+            if search.armed == "open" then search.started = vim.uv.hrtime()
+            else search.query_started = vim.uv.hrtime() end
+            search.armed = nil
+        end
+    end, vim.api.nvim_create_namespace("env.search.benchmark"))
+    vim.api.nvim_create_autocmd("User", {
+        pattern = "TelescopePreviewerLoaded",
+        callback = function()
+            local cycle = search.current
+            if cycle and not cycle.preview_loaded_ms then
+                cycle.preview_loaded_ms = search_ms(cycle.query ~= "" and search.query_started or search.started)
+                search_save()
+            end
+        end,
+    })
+end
+_G.env_verify_search_attach = function(prompt)
+    local picker = require("telescope.actions.state").get_current_picker(prompt)
+    search.ui_ms = search_ms(assert(search.started))
+    search_save()
+    local jobs = package.loaded["telescope.async_job"] or require("telescope._")
+    if not search.spawn_hooked then
+        search.spawn_hooked = true
+        local spawn = jobs.spawn
+        jobs.spawn = function(opts)
+            local cycle = search.current
+            local started = cycle.query ~= "" and search.query_started or search.started
+            cycle.spawn_ms = search_ms(started)
+            cycle.command = vim.list_extend({ opts.command }, opts.args or {})
+            local job = spawn(opts)
+            local close = job.close
+            job.close = function(self, force)
+                if force == false then
+                    cycle.rg_exit_observed_ms = search_ms(started)
+                    search_save()
+                end
+                return close(self, force)
+            end
+            return job
+        end
+    end
+    local finder = picker.finder
+    picker.finder = setmetatable({ close = function() finder:close() end }, {
+        __call = function(_, query, process_result, process_complete)
+            local started = query ~= "" and search.query_started or search.started
+            local cycle = { label = search.label, query = query, entries = 0 }
+            search.cycles[#search.cycles + 1] = cycle
+            search.current = cycle
+            return finder(query, function(entry)
+                if not cycle.first_result_ms then
+                    cycle.first_result_ms = search_ms(started)
+                    search_save()
+                end
+                cycle.entries = cycle.entries + 1
+                return process_result(entry)
+            end, function()
+                cycle.finder_done_ms = search_ms(started)
+                search_save()
+                return process_complete()
+            end)
+        end,
+    })
+    picker:register_completion_callback(function(completed)
+        local cycle = search.current
+        cycle.complete_ms = search_ms(cycle.query ~= "" and search.query_started or search.started)
+        cycle.processed = completed.stats.processed
+        cycle.filtered = completed.stats.filtered
+        cycle.native_fzf = package.loaded.fzf_lib ~= nil
+        cycle.previewed = completed.stats.previewed
+        cycle.preview_enabled = completed.previewer ~= nil
+        search_save()
+    end)
+    return true
+end
 local original_echo = vim.api.nvim_echo
 local progress_client
 _G.env_verify_progress = function(phase)

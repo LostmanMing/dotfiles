@@ -118,6 +118,8 @@ tldr --update
 | `copy-pipe` 到一个必然失败的命令 | buffer **照样被填**、也照样留在 copy-mode —— 所以挂工具是纯增量，零代价 |
 | 某台机器的本地终端 | **不接受 OSC 52**，`printf '\033]52;...'` 到本地按 Cmd+V 拿不到东西 |
 
+**远程复制不到本地时，优先检查 SSH 是否漏了 `-X`**：依赖 X11 转发 + `xclip` 的环境应使用 `ssh -X <目标主机>`（或已有 `ForwardX11 yes` 配置），并在实际 tmux pane 内确认 `DISPLAY` 非空、本地 X server 已启动且开启剪贴板同步。未开启 X11 转发时，`xclip` 无法写入本地剪贴板；不要先认定是 tmux/nvim 配置问题。OSC 52 是独立通路，不依赖 `-X`，仍需保留。
+
 `copy-command` 必须同步为 `@clipboard_cmd` 的检测结果（无工具时清空），让默认 MouseDragEnd/DoubleClick/TripleClick 的无参数 copy-pipe 使用同一工具；仅给 y 传命令会漏掉鼠标复制。保持默认鼠标退出行为，y 仍留在 copy-mode。
 
 **为什么 `@clipboard_cmd` 探测必须留着**：曾经删过一次，理由是「`copy-selection` 单独就能发 OSC 52，外部工具多余」。结果那台终端不认 OSC 52 的机器**直接复制不出去**——它一直靠 SSH X11 转发 + `xclip`。**不要再删，也不要按 SSH 排除**（远程恰恰是最需要这条兜底的场景）。
