@@ -19,7 +19,7 @@ from session import PrivateTmux, Report, Unavailable, shell_command
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parents[4]
-CASES = ("parsers", "lsp", "hover", "python-dap", "notifications", "plugin-notifications", "lsp-progress", "search", "editing", "theme", "quit-safety", "folds", "search-benchmark")
+CASES = ("parsers", "lsp", "hover", "python-dap", "notifications", "plugin-notifications", "lsp-progress", "search", "editing", "theme", "quit-safety", "folds", "definitions", "search-benchmark")
 SERVERS = {
     "lua_ls": ("lua-language-server", "sample.lua"),
     "bashls": ("bash-language-server", "sample.sh"),
@@ -413,6 +413,7 @@ class Neovim:
 
     def search(self):
         self.rpc("_G.env_verify_prepare('sample.txt', 1, 0)")
+        original_directory = self.rpc('vim.fn.getcwd()')
         normal = self.rpc('vim.api.nvim_get_current_win()')
         with tempfile.TemporaryDirectory(prefix='nvim-search-fixture.') as path:
             project = Path(path).resolve()
@@ -462,6 +463,7 @@ class Neovim:
             self.wait(lambda: self.rpc('vim.api.nvim_buf_get_name(0)') == str(project / 'visible-target.txt'), 8, 'ff opens selected file')
             self.session.capture('search-file-opened')
             self.rpc("_G.env_verify_prepare('sample.txt', 1, 0)")
+            self.rpc('vim.cmd.lcd(%s)' % json.dumps(original_directory))
 
     def editing(self):
         self.rpc("_G.env_verify_prepare('multicursor.txt', 1, 0)")
@@ -616,6 +618,98 @@ class Neovim:
         self.session.send('za')
         self.wait(lambda: fold_state()['closed'] == 1, 8, 'folding works in new split')
         self.session.send(b'\x17c')
+        self.rpc("_G.env_verify_prepare('sample.txt',1,0)")
+
+    def definitions(self):
+        self.rpc("_G.env_verify_prepare('definition.c',2,24)")
+        self.wait(lambda: self.rpc("(function() local c=vim.lsp.get_clients({bufnr=0,name='clangd'})[1]; return c and c.initialized and 1 or 0 end)()") == '1', 20, 'clangd definition initialization')
+        self.session.send('gd')
+        self.wait(lambda: self.rpc('vim.api.nvim_win_get_cursor(0)[1]') == '1', 10, 'gd LSP definition jump')
+        if list((self.directory / 'cache/nvim/ctags').glob('*.jsonl')):
+            raise RuntimeError('Ctags ran despite a valid LSP definition')
+        self.session.capture('gd-lsp-definition')
+        project = self.directory / 'project'
+        (project / '.gitignore').write_text('ignored/\n')
+        (project / 'ignored').mkdir()
+        (project / 'ignored/skip.cpp').write_text('int fallback_value() { return 0; }\n')
+        (project / 'one.cpp').write_text('int fallback_value() { return 41; }\n')
+        (project / "two ; quoted'.cpp").write_text('int fallback_value() { return 42; }\n')
+        (project / 'call.cpp').write_text('int main() { return fallback_value(); }\n')
+        (project / 'no-build.marker').write_text('untouched\n')
+        self.rpc("_G.env_verify_prepare('call.cpp',1,20)")
+        normal = self.rpc('vim.api.nvim_get_current_win()')
+        self.wait(lambda: self.rpc("(function() local c=vim.lsp.get_clients({bufnr=0,name='clangd'})[1]; return c and c.initialized and 1 or 0 end)()") == '1', 10, 'clangd fallback fixture attachment')
+
+        def entries():
+            return json.loads(self.rpc("(function() local p=require('telescope.actions.state').get_current_picker(vim.api.nvim_get_current_buf()); local r={}; for e in p.manager:iter() do r[#r+1]=e.filename end; return vim.json.encode(r) end)()"))
+
+        def candidates():
+            self.wait(lambda: self.rpc("vim.bo.filetype == 'TelescopePrompt' and 1 or 0") == '1', 15, 'Ctags candidate picker')
+            self.wait(lambda: len(entries()) == 2, 8, 'two Ctags candidates')
+            if any('ignored/' in name for name in entries()) or 'Ctags 候选' not in self.session.screen():
+                raise RuntimeError('Ctags candidates were not labelled or ignore rules were lost')
+
+        self.session.send('gd')
+        candidates()
+        self.session.capture('gd-ctags-candidates')
+        caches = list((self.directory / 'cache/nvim/ctags').glob('*.jsonl'))
+        if len(caches) != 1 or (caches[0].stat().st_mode & 0o777) != 0o600:
+            raise RuntimeError('Ctags did not create a private project cache')
+        stamp = caches[0].stat().st_mtime_ns
+        self.session.send(b'\x1b')
+        self.wait(lambda: self.rpc('vim.api.nvim_get_current_win()') == normal, 8, 'Ctags picker cancellation')
+        self.session.send('gd')
+        candidates()
+        if caches[0].stat().st_mtime_ns != stamp:
+            raise RuntimeError('unchanged Ctags cache was rebuilt')
+        self.session.send('ione.cpp')
+        self.wait(lambda: self.rpc("require('telescope.actions.state').get_selected_entry().filename") == str(project / 'one.cpp'), 8, 'Ctags candidate filtering')
+        self.session.send(b'\r')
+        self.wait(lambda: self.rpc('vim.api.nvim_buf_get_name(0)') == str(project / 'one.cpp'), 8, 'Ctags selected candidate opened')
+        self.session.capture('gd-ctags-selected')
+        self.rpc("(function() vim.api.nvim_buf_set_lines(0,0,-1,false,{'int new_fallback_value() { return 43; }'}); vim.cmd.write(); _G.env_verify_prepare('call.cpp',1,20); return 1 end)()")
+        self.session.send('gd')
+        self.wait(lambda: self.rpc("vim.bo.filetype == 'TelescopePrompt' and 1 or 0") == '1', 15, 'Ctags cache invalidated after write')
+        self.wait(lambda: len(entries()) == 1, 8, 'updated Ctags candidates')
+        if caches[0].stat().st_mtime_ns == stamp:
+            raise RuntimeError('saved source did not invalidate Ctags cache')
+        self.session.send(b'\x1b')
+        self.rpc("(function() vim.api.nvim_buf_set_lines(0,0,-1,false,{'int main() { return missing_value(); }'}); vim.cmd.write(); vim.api.nvim_win_set_cursor(0,{1,21}); return 1 end)()")
+        self.session.send('gd')
+        self.wait(lambda: 'LSP 与 Ctags 均未找到' in self.ui2('msg')['text'], 15, 'no-definition feedback')
+        if self.rpc('vim.api.nvim_get_current_win()') != normal:
+            raise RuntimeError('empty Ctags results stole focus')
+        (project / 'plain-reference.txt').write_text('fallback_value\n')
+        self.rpc("_G.env_verify_prepare('plain-reference.txt',1,0)")
+        expired = time.time() - 301
+        os.utime(caches[0], (expired, expired))
+        self.rpc("(function() package.loaded['config.definition']=nil; return 1 end)()")
+        self.session.send('gdl')
+        started = time.monotonic()
+        while time.monotonic() - started < 0.5:
+            self.session.read(0.1)
+        if self.rpc("vim.bo.filetype == 'TelescopePrompt' and 1 or 0") == '1':
+            raise RuntimeError('stale definition lookup stole focus after cursor movement')
+        self.rpc('vim.api.nvim_win_set_cursor(0,{1,0})')
+        self.session.send('gd')
+        self.wait(lambda: self.rpc("vim.bo.filetype == 'TelescopePrompt' and 1 or 0") == '1', 8, 'Ctags works without an attached LSP')
+        self.wait(lambda: len(entries()) == 1, 8, 'single Ctags candidate still requires confirmation')
+        self.session.send(b'\x1b')
+        stamp = caches[0].stat().st_mtime_ns
+        self.rpc("(function() package.loaded['config.definition']=nil; return 1 end)()")
+        self.session.send('gd')
+        self.wait(lambda: self.rpc("vim.bo.filetype == 'TelescopePrompt' and 1 or 0") == '1', 8, 'persistent Ctags cache reuse')
+        if caches[0].stat().st_mtime_ns != stamp:
+            raise RuntimeError('persistent Ctags cache was unnecessarily rebuilt')
+        self.session.send(b'\x1b')
+        expired = time.time() - 301
+        os.utime(caches[0], (expired, expired))
+        self.rpc("(function() package.loaded['config.definition']=nil; return 1 end)()")
+        self.session.send('gd')
+        self.wait(lambda: self.rpc("vim.bo.filetype == 'TelescopePrompt' and 1 or 0") == '1' and caches[0].stat().st_mtime > expired, 15, 'expired Ctags cache rebuild')
+        self.session.send(b'\x1b')
+        if (project / 'no-build.marker').read_text() != 'untouched\n' or (project / 'tags').exists():
+            raise RuntimeError('definition lookup modified the project index/build files')
         self.rpc("_G.env_verify_prepare('sample.txt',1,0)")
 
     def search_benchmark(self, project, repeats):
@@ -788,6 +882,8 @@ def main():
                 report.case(case, nvim.quit_safety)
             elif case == 'folds':
                 report.case(case, nvim.folds)
+            elif case == 'definitions':
+                report.case(case, nvim.definitions)
             elif case == 'search-benchmark':
                 report.case(case, lambda: nvim.search_benchmark(args.search_project.resolve(), args.search_repeats))
         try:
