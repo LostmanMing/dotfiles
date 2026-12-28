@@ -5,7 +5,7 @@ usage() {
     printf '%s\n' \
         'Usage: install.sh --check | --apply [--source-active-tmux] | --link-only' \
         '--check: inspect sources, installed builds and link collisions without changes.' \
-        '--apply: build tmux and Neovim from source, link executables, then activate.' \
+        '--apply: build tmux and Neovim, install minimum Shell tools, then activate.' \
         '--link-only: restore executable links from existing builds; no network or configuration changes.' \
         '--source-active-tmux: with --apply, explicitly reload the active server; never restart it.' \
         'Defaults: TMUX_VERSION=3.8a NVIM_VERSION=0.13.0' \
@@ -146,6 +146,9 @@ if (( NEED_NVIM )); then
     check_prefix "$NVIM_PREFIX"
     printf 'PLAN build Neovim %s from %s\n' "$NVIM_VERSION" "$NVIM_SOURCE"
 fi
+if [[ "$MODE" != link-only ]]; then
+    bash "$SCRIPT_DIR/activate-shell.sh" --check
+fi
 if [[ "$MODE" == check ]]; then
     if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v nvim >/dev/null 2>&1; then
         bash "$SCRIPT_DIR/bootstrap.sh" --check
@@ -256,10 +259,12 @@ hash -r
 [[ "$(command -v tmux)" == "$BIN_DIR/tmux" && "$(command -v nvim)" == "$BIN_DIR/nvim" ]] || fail 'requested executable directory is shadowed on PATH'
 stage configuration-preflight
 bash "$SCRIPT_DIR/bootstrap.sh" --check
+stage minimum-shell
+bash "$SCRIPT_DIR/activate-shell.sh" --apply
+export PATH="$BIN_DIR:$HOME/.local/bin:$PATH"
 args=(--apply)
 (( ! SOURCE_ACTIVE_TMUX )) || args+=(--source-active-tmux)
 stage configuration-activation
 bash "$SCRIPT_DIR/bootstrap.sh" "${args[@]}"
 printf 'OK minimum environment installed; optional configuration has not been installed\n'
-printf 'NEXT activate/source Shell integration, report completion, then ask whether to complete the full terminal environment\n'
-printf 'NOTE default shells must resolve %s before other tmux/Neovim installations; no rc was changed\n' "$BIN_DIR"
+printf 'NEXT source the managed rc in an interactive Shell and verify the minimum environment\n'

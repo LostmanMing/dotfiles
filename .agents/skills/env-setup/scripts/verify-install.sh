@@ -8,6 +8,10 @@ pass() { printf 'OK %s\n' "$*"; }
 mkdir -p "$TMP/scripts" "$TMP/bin" "$TMP/home" "$TMP/system-bin"
 cp "$SCRIPT_DIR/install.sh" "$TMP/scripts/install.sh"
 bash -n "$TMP/scripts/install.sh"
+cat > "$TMP/scripts/activate-shell.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'activate-shell %s\n' "$*" >> "$TEST_LOG"
+EOF
 cat > "$TMP/scripts/bootstrap.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'bootstrap %s\n' "$*" >> "$TEST_LOG"
@@ -92,13 +96,13 @@ export DOTFILES_BUILD_ROOT="$HOME/builds" DOTFILES_BIN_DIR="$TMP/system-bin" TMU
 if bash "$TMP/scripts/install.sh" --check > "$TMP/check.out"; then fail 'missing source builds passed check'; fi
 [[ ! -e "$DOTFILES_BUILD_ROOT" ]] || fail 'check created build directories'
 [[ ! -e "$DOTFILES_BIN_DIR/tmux" ]] || fail 'check created binary links'
-[[ "$(<"$TEST_LOG")" == 'bootstrap --check' ]] || fail 'check installed packages or fetched sources'
+[[ "$(<"$TEST_LOG")" == $'activate-shell --check\nbootstrap --check' ]] || fail 'check installed packages or fetched sources'
 pass 'source installer check is read-only'
 
 DEFAULT_ROOT="$TMP/default-root"
 mkdir -p "$DEFAULT_ROOT/.agents/skills/env-setup/scripts"
 DEFAULT_ROOT=$(CDPATH= cd -- "$DEFAULT_ROOT" && pwd -P)
-cp "$TMP/scripts/install.sh" "$TMP/scripts/bootstrap.sh" "$DEFAULT_ROOT/.agents/skills/env-setup/scripts/"
+cp "$TMP/scripts/install.sh" "$TMP/scripts/bootstrap.sh" "$TMP/scripts/activate-shell.sh" "$DEFAULT_ROOT/.agents/skills/env-setup/scripts/"
 if (cd "$HOME" && env -u DOTFILES_BUILD_ROOT bash "$DEFAULT_ROOT/.agents/skills/env-setup/scripts/install.sh" --check) > "$TMP/default-root.out"; then
     fail 'missing default source builds passed check'
 fi
@@ -125,7 +129,7 @@ pass 'source installation retains phase and result logs'
 
 : > "$TEST_LOG"
 bash "$TMP/scripts/install.sh" --apply > "$TMP/reuse.out"
-[[ "$(<"$TEST_LOG")" == $'bootstrap --check\nbootstrap --apply' ]] || fail 'repeat apply rebuilt or fetched sources'
+[[ "$(<"$TEST_LOG")" == $'activate-shell --check\nbootstrap --check\nactivate-shell --apply\nbootstrap --apply' ]] || fail 'repeat apply rebuilt or fetched sources'
 pass 'repeat apply reuses built executables'
 
 rm "$DOTFILES_BIN_DIR/tmux" "$DOTFILES_BIN_DIR/nvim"

@@ -6,7 +6,10 @@ trap 'rm -rf -- "$TMP"' EXIT
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 pass() { printf 'OK %s\n' "$*"; }
 mkdir -p "$TMP/home" "$TMP/bin" "$TMP/root/.agents/skills/env-setup/scripts"
-cp "$SCRIPT_DIR/environment.sh" "$SCRIPT_DIR/activate-shell.sh" "$SCRIPT_DIR/shell-integration.sh" "$SCRIPT_DIR/run-step.sh" "$TMP/root/.agents/skills/env-setup/scripts/"
+cp "$SCRIPT_DIR/environment.sh" "$SCRIPT_DIR/activate-shell.sh" "$SCRIPT_DIR/shell-integration.sh" "$SCRIPT_DIR/complete-item.py" "$SCRIPT_DIR/run-step.sh" "$TMP/root/.agents/skills/env-setup/scripts/"
+mkdir "$TMP/root/.config"
+cp "$SCRIPT_DIR/../../../../.aliases" "$TMP/root/.aliases"
+cp "$SCRIPT_DIR/../../../../.config/starship.toml" "$TMP/root/.config/starship.toml"
 cat > "$TMP/bin/mock" <<'EOF'
 #!/usr/bin/env bash
 case "${0##*/}" in
@@ -16,7 +19,7 @@ case "${0##*/}" in
         [[ "$1" == --version ]] || { printf 'unexpected editor launch\n' >> "$TEST_COMMAND_LOG"; exit 1; }
         printf 'NVIM v0.13.0\n' ;;
     fzf)
-        if [[ "$1" == --version ]]; then printf '0.74.4\n'; elif [[ "$1" == --zsh ]]; then printf 'fzf-file-widget() { :; }\n'; fi ;;
+        if [[ "$1" == --version ]]; then printf '%s\n' "${TEST_FZF_VERSION:-0.74.4}"; elif [[ "$1" == --zsh ]]; then printf 'fzf-file-widget() { :; }\n'; fi ;;
     zoxide)
         if [[ "$*" == 'init zsh' ]]; then printf 'z() { :; }\n'; else printf 'zoxide 0.9.8\n'; fi ;;
     starship)
@@ -43,7 +46,14 @@ ACTIVATE="$TMP/root/.agents/skills/env-setup/scripts/activate-shell.sh"
 : > "$TEST_COMMAND_LOG"
 DOTFILES_SHELL=zsh bash "$CHECK" --check --module shell --tsv > "$TMP/zsh.tsv" || true
 grep -Fq $'shell\tshell.autosuggestions\tmissing' "$TMP/zsh.tsv" || fail 'missing Zsh suggestions were not listed'
-grep -Fq $'shell\tshell.rc\tinactive' "$TMP/zsh.tsv" || fail 'inactive rc was marked complete'
+DOTFILES_SHELL=zsh bash "$CHECK" --check --module minimal --tsv > "$TMP/minimal.tsv" || true
+for id in fzf starship; do
+    grep -Fq $'minimal\tshell.'"$id"$'\tok' "$TMP/minimal.tsv" || fail "$id was not in the minimum checklist"
+done
+for id in aliases prompt; do
+    grep -Fq $'minimal\tshell.'"$id"$'\tmissing' "$TMP/minimal.tsv" || fail "$id missing link was not reported"
+done
+grep -Fq $'minimal\tshell.rc\tinactive' "$TMP/minimal.tsv" || fail 'inactive rc was marked complete'
 grep -Fq $'shell\tshell.rar\tok' "$TMP/zsh.tsv" || fail '7-Zip RAR extraction was not recognized'
 if grep -Fq shell.ble "$TMP/zsh.tsv"; then fail 'Zsh checklist included Bash-only editor'; fi
 [[ ! -s "$TEST_COMMAND_LOG" && ! -e "$HOME/.config" && ! -e "$DOTFILES_BUILD_ROOT" ]] || fail 'read-only check ran installs or wrote files'
@@ -54,6 +64,8 @@ if grep -Fq shell.autosuggestions "$TMP/bash.tsv"; then fail 'Bash checklist inc
 pass 'checklists select the actual Shell'
 TEST_TMUX_VERSION=3.8 bash "$CHECK" --check --module minimal --tsv > "$TMP/old.tsv" || true
 grep -Fq $'minimal\tminimal.tmux\toutdated' "$TMP/old.tsv" || fail 'tmux 3.8 not rejected'
+TEST_FZF_VERSION=0.48 bash "$CHECK" --check --module minimal --tsv > "$TMP/old-fzf.tsv" || true
+grep -Fq $'minimal\tshell.fzf\toutdated' "$TMP/old-fzf.tsv" || fail 'old fzf was marked complete'
 bash "$CHECK" --check --module nvim --tsv > "$TMP/nvim.tsv" || true
 [[ "$(grep -c $'^nvim\tnvim.mason.' "$TMP/nvim.tsv")" == 8 ]] || fail 'Mason servers not individually listed'
 [[ "$(grep -c $'^nvim\tnvim.parser.' "$TMP/nvim.tsv")" == 11 ]] || fail 'parsers not individually listed'
@@ -76,8 +88,15 @@ DOTFILES_SHELL=zsh bash "$ACTIVATE" --apply > "$TMP/activate.out"
 DOTFILES_SHELL=zsh bash "$ACTIVATE" --apply > "$TMP/activate-again.out"
 [[ "$(grep -c 'dotfiles managed shell integration' "$HOME/.zshrc")" == 1 ]] || fail 'activation duplicated rc block'
 grep -Fq 'export EXISTING_RC_VALUE=preserved' "$HOME/.zshrc" || fail 'activation replaced existing rc'
-DOTFILES_SHELL=zsh bash "$CHECK" --check --module shell --tsv > "$TMP/active.tsv" || true
-grep -Fq $'shell\tshell.rc\tok' "$TMP/active.tsv" || fail 'managed rc not recognized'
+DOTFILES_SHELL=zsh bash "$CHECK" --check --module minimal --tsv > "$TMP/active.tsv" || true
+for id in aliases prompt rc; do
+    grep -Fq $'minimal\tshell.'"$id"$'\tok' "$TMP/active.tsv" || fail "$id was not activated"
+done
+[[ "$HOME/.aliases" -ef "$TMP/root/.aliases" && "$HOME/.config/starship.toml" -ef "$TMP/root/.config/starship.toml" ]] || fail 'shared links point to the wrong source'
+mkdir -p "$TMP/collision-home/.config"
+printf 'user prompt\n' > "$TMP/collision-home/.config/starship.toml"
+if HOME="$TMP/collision-home" DOTFILES_SHELL=zsh bash "$ACTIVATE" --apply > "$TMP/prompt-collision.out" 2>&1; then fail 'existing prompt was replaced'; fi
+[[ "$(<"$TMP/collision-home/.config/starship.toml")" == 'user prompt' && ! -e "$TMP/collision-home/.zshrc" && ! -L "$TMP/collision-home/.aliases" ]] || fail 'prompt collision partially activated shell'
 printf '\n# dotfiles managed shell integration\nsource /somewhere/else\n' > "$HOME/.bashrc"
 if DOTFILES_SHELL=bash bash "$ACTIVATE" --apply > "$TMP/collision.out" 2>&1; then fail 'conflicting managed block replaced'; fi
 pass 'Shell activation appends once and preserves existing content/collisions'

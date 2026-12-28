@@ -48,10 +48,14 @@ probe() {
     local id=$1 command=$2 minimum=$3 value path
     DETAIL=""
     case "$id" in
+        shell.fzf|shell.starship|tmux.fzf) local PATH="${DOTFILES_BIN_DIR:-/usr/local/bin}:$HOME/.local/bin:$PATH" ;;
+    esac
+    case "$id" in
         minimal.tmux-config) link_ok "$HOME/.config/tmux/tmux.conf" "$ROOT/.config/tmux/tmux.conf" && { STATUS=ok; return; } ;;
         minimal.nvim-config) [[ -f "$HOME/.config/nvim/init.lua" ]] && { STATUS=ok; return; } ;;
         shell.rc)
-            grep -Fq '# dotfiles managed shell integration' "$HOME/.${SHELL_KIND}rc" 2>/dev/null && { STATUS=ok; DETAIL='configured; verify in a real interactive Shell'; return; }
+            printf -v path '%q' "$SCRIPT_DIR/shell-integration.sh"
+            [[ -f "$HOME/.${SHELL_KIND}rc" ]] && grep -Fxq "[[ -r $path ]] && source $path" "$HOME/.${SHELL_KIND}rc" 2>/dev/null && { STATUS=ok; DETAIL='configured; verify in a real interactive Shell'; return; }
             STATUS=inactive; DETAIL="~/.${SHELL_KIND}rc lacks managed integration"; return ;;
         shell.aliases) link_ok "$HOME/.aliases" "$ROOT/.aliases" && { STATUS=ok; return; } ;;
         shell.prompt) link_ok "$HOME/.config/starship.toml" "$ROOT/.config/starship.toml" && { STATUS=ok; return; } ;;
@@ -149,6 +153,13 @@ item minimal minimal.tmux 'tmux >= 3.8a' tmux 3.8a 'install.sh --apply; source b
 item minimal minimal.nvim 'Neovim >= 0.13' nvim 0.13 'install.sh --apply; source build'
 item minimal minimal.tmux-config 'tmux configuration' '' '' 'bootstrap.sh --apply; preserve collisions'
 item minimal minimal.nvim-config 'Neovim configuration' '' '' 'bootstrap.sh --apply; reuse standalone or pinned submodule'
+item minimal shell.interpreter "$SHELL_KIND" "$SHELL_KIND" '' 'system Shell package'
+item minimal minimal.python 'Python 3 for Shell setup' python3 '' 'system Python package'
+item minimal shell.fzf 'fzf >= 0.59' fzf 0.59 'activate-shell.sh --apply'
+item minimal shell.starship Starship starship '' 'activate-shell.sh --apply'
+item minimal shell.aliases 'shared aliases' '' '' 'activate-shell.sh --apply; preserve collisions'
+item minimal shell.prompt 'Starship configuration' '' '' 'activate-shell.sh --apply; preserve collisions'
+item minimal shell.rc 'Shell feature activation' '' '' 'append/source managed shell-integration.sh without overwriting rc'
 item build build.make Make make '' 'brew make / apt build-essential'
 item build build.compiler 'C compiler' cc '' 'macOS CLT / apt build-essential'
 item build build.autoconf Autoconf autoconf '' 'brew/apt autoconf'
@@ -167,10 +178,7 @@ item build build.ninja Ninja ninja '' 'brew ninja / apt ninja-build'
 item build build.gettext gettext msgfmt '' 'brew/apt gettext'
 item build build.curl curl curl '' 'brew/apt curl and CA certificates'
 item build build.unzip unzip unzip '' 'brew/apt unzip'
-item shell shell.interpreter "$SHELL_KIND" "$SHELL_KIND" '' 'system Shell package'
-item shell shell.fzf 'fzf >= 0.59' fzf 0.59 'brew fzf / official release if apt is too old'
 item shell shell.zoxide zoxide zoxide '' 'brew/apt zoxide'
-item shell shell.starship Starship starship '' 'brew starship / official release or cargo'
 item shell shell.eza eza eza '' 'brew eza / cargo on Ubuntu 22.04'
 item shell shell.bat bat bat '' 'brew bat / apt bat (batcat)'
 item shell shell.fd fd fd '' 'brew fd / apt fd-find (fdfind)'
@@ -194,9 +202,6 @@ else
     item shell shell.ble ble.sh '' '' 'compile akinomyoga/ble.sh; install PREFIX=~/.local'
     item shell shell.blerc '.blerc configuration' '' '' 'safe link to repository .blerc'
 fi
-item shell shell.aliases 'shared aliases' '' '' 'safe link to repository .aliases'
-item shell shell.prompt 'Starship configuration' '' '' 'safe link to repository .config/starship.toml'
-item shell shell.rc 'Shell feature activation' '' '' 'append/source managed shell-integration.sh without overwriting rc'
 item git git.delta delta delta '' 'brew git-delta / cargo install git-delta'
 item git git.config 'Git personal include' '' '' 'append/include repository .gitconfig; preserve identity and network settings'
 item tmux tmux.tpm TPM '' '' 'clone tmux-plugins/tpm; do not replace existing checkout'

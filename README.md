@@ -30,11 +30,14 @@ Without a skill host, run the bundled implementation directly:
 ```bash
 bash ~/dotfiles/.agents/skills/env-setup/scripts/install.sh --check
 bash ~/dotfiles/.agents/skills/env-setup/scripts/install.sh --apply
+# If Git, tmux >= 3.8a and Neovim >= 0.13 are already usable, skip source builds:
+# bash ~/dotfiles/.agents/skills/env-setup/scripts/activate-shell.sh --apply
+# bash ~/dotfiles/.agents/skills/env-setup/scripts/bootstrap.sh --apply
 # Restore executable links from preserved builds, without rebuilding:
 bash ~/dotfiles/.agents/skills/env-setup/scripts/install.sh --link-only
 ```
 
-The installer compiles tmux 3.8a and Neovim 0.13.0 from official Git release tags on macOS and Debian/Ubuntu; Homebrew/apt installs build prerequisites only. Sources, build caches and versioned installations remain in the repository's ignored `tmp_build/` directory, with executable links in `/usr/local/bin` (may require sudo). `--link-only` restores those links without compiling or changing configuration. Upgrade with explicit `TMUX_VERSION`/`NVIM_VERSION`; override locations with `DOTFILES_BUILD_ROOT`/`DOTFILES_BIN_DIR`. Unrelated system files/links are never overwritten, and no shell rc is edited; ensure this bin directory precedes other installations on PATH. `bootstrap.sh --apply` remains available for activation alone; both installation and activation require tmux >= 3.8a.
+The installer compiles tmux 3.8a and Neovim 0.13.0 from official Git release tags on macOS and Debian/Ubuntu rather than installing their Homebrew/apt binaries. Sources, build caches and versioned installations remain in the repository's ignored `tmp_build/` directory, with executable links in `/usr/local/bin` (may require sudo). `--link-only` restores those links without compiling or changing configuration. Upgrade with explicit `TMUX_VERSION`/`NVIM_VERSION`; override locations with `DOTFILES_BUILD_ROOT`/`DOTFILES_BIN_DIR`. Unrelated system files/links are never overwritten. The minimum also includes fzf >= 0.59, Starship, and shared aliases. `activate-shell.sh --apply` reuses installed tools, otherwise uses Homebrew on macOS or pinned, checksum-verified upstream releases in `~/.local/bin` on Linux x86_64/aarch64. It safely links `~/.aliases` and `~/.config/starship.toml`, then appends a managed source line to the selected shell rc without replacing existing content. Set `DOTFILES_SHELL=zsh` or `bash` if needed. `bootstrap.sh --apply` activates only tmux/Neovim configuration.
 
 The bootstrap reuses a valid `~/dotfiles-nvim`, otherwise initializes only the pinned `.config/nvim` submodule over HTTPS. It refuses link collisions, validates tmux on a private socket, and does not launch Neovim or install plugins. Sourcing an active tmux server requires the explicit `--source-active-tmux` option.
 

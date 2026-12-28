@@ -5,7 +5,7 @@ import runpy
 import signal
 import sys
 
-MODULES = {"zsh": "zsh.py", "tmux": "tmux.py", "nvim": "neovim.py"}
+MODULES = {"zsh": "zsh.py", "bash": "zsh.py", "tmux": "tmux.py", "nvim": "neovim.py"}
 
 
 def interrupted(signum, _):
@@ -14,7 +14,7 @@ def interrupted(signum, _):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="One entry for isolated Zsh/tmux/Neovim interaction checks; pass --help after a module for its options.")
+    parser = argparse.ArgumentParser(description="One entry for isolated Shell/tmux/Neovim interaction checks; pass --help after a module for its options.")
     parser.add_argument("module", choices=MODULES)
     parser.add_argument("options", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -25,7 +25,7 @@ def main():
     sys.argv = [str(script), *args.options]
     signal.signal(signal.SIGINT, interrupted)
     signal.signal(signal.SIGTERM, interrupted)
-    runpy.run_path(str(script), run_name="__main__")
+    runpy.run_path(str(script), init_globals={"SHELL_KIND": args.module}, run_name="__main__")
 
 
 if __name__ == "__main__":

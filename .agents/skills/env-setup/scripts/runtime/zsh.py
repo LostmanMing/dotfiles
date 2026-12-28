@@ -16,14 +16,16 @@ import time
 
 
 class Terminal:
-    def __init__(self, limit):
+    def __init__(self, limit, shell="zsh"):
         self.deadline = time.monotonic() + limit
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.environ.pop("TMUX", None)
             os.environ.pop("TMUX_PANE", None)
             os.environ["TERM"] = "xterm-256color"
-            os.execvp("zsh", ["zsh", "-dfi"])
+            os.environ.pop("STARSHIP_SHELL", None)
+            options = ["-dfi"] if shell == "zsh" else ["--noprofile", "--norc", "-i"]
+            os.execvp(shell, [shell, *options])
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 110, 0, 0))
         os.set_blocking(self.fd, False)
         self.output = bytearray()
@@ -79,19 +81,41 @@ class Terminal:
         os.waitpid(self.pid, 0)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Verify actual Zsh in an isolated PTY; never print rc, history or raw screen contents.")
+def verify_minimum(terminal, shell):
+    terminal.send(f'''source "$HOME/.{shell}rc"; source "$HOME/.{shell}rc"; unset HISTFILE; [[ ${{STARSHIP_SHELL:-}} == {shell} && $(alias gs) == *'git status'* && $(printf '%s\\n' one env-fzf-target | fzf --filter=env-fzf-target) == env-fzf-target ]] && printf '%s\\n' __MINIMUM_OK__\n''')
+    terminal.wait(b"\r\n__MINIMUM_OK__\r\n", 25)
+    terminal.wait(" ".encode())
+    terminal.wait("❯ ".encode())
+    print("OK real prompt renders the shared Starship theme; fzf and shared aliases work", flush=True)
+    terminal.settle()
+
+
+def main(shell="zsh"):
+    parser = argparse.ArgumentParser(description=f"Verify actual {shell} in an isolated PTY; never print rc, history or raw screen contents.")
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--minimum", action="store_true")
-    modes.add_argument("--full", action="store_true")
+    if shell == "zsh":
+        modes.add_argument("--full", action="store_true")
     args = parser.parse_args()
-    if not shutil.which("zsh") or not (Path.home() / ".zshrc").is_file():
-        raise RuntimeError("Zsh and an activated ~/.zshrc are required")
+    if not shutil.which(shell) or not (Path.home() / f".{shell}rc").is_file():
+        raise RuntimeError(f"{shell} and an activated ~/.{shell}rc are required")
+    if shell == "bash":
+        terminal = Terminal(35, shell)
+        try:
+            verify_minimum(terminal, shell)
+            terminal.send(b"\x1aprintf '%s\\n' __CTRLZ_OK__\n")
+            terminal.wait(b"\r\n__CTRLZ_OK__\r\n")
+            print("OK Ctrl-Z does not suspend Bash", flush=True)
+            print("NOTE parent terminal unchanged; run source ~/.bashrc there", flush=True)
+        finally:
+            terminal.close()
+        return
     with tempfile.TemporaryDirectory(prefix="verify-zsh.") as temp:
         Path(temp, "completion-target").mkdir()
         terminal = Terminal(35 if args.minimum else 90)
         try:
-            terminal.send('source "$HOME/.zshrc"; source "$HOME/.zshrc"; HISTFILE=""; fc -p; bindkey -e; precmd_functions=(); (( $+functions[_zsh_autosuggest_start] )) && precmd_functions+=(_zsh_autosuggest_start); PROMPT="probe> "; RPROMPT=""; print -s -- \'print -r -- __env_suggestion_probe__\'; (( $+functions[_zsh_autosuggest_start] )) && ZSH_AUTOSUGGEST_IGNORE_WIDGETS+=(_env_probe); _env_probe() { local b=$BUFFER s=$POSTDISPLAY; zle -I; [[ $s == probe__ ]] && print -r -- __SUGGESTION_OK__; [[ $b == \'print -r -- __env_suggestion_probe__\' && -z $s ]] && print -r -- __ACCEPT_OK__; [[ $b == *completion-target* ]] && print -r -- __TAB_OK__; [[ -z $b ]] && print -r -- __EMPTY_OK__; }; zle -N _env_probe; bindkey \'^X^T\' _env_probe; (( $+functions[compdef] )) && print -r -- __SOURCE_OK__\n')
+            verify_minimum(terminal, shell)
+            terminal.send('fc -p; bindkey -e; precmd_functions=(); (( $+functions[_zsh_autosuggest_start] )) && precmd_functions+=(_zsh_autosuggest_start); PROMPT="probe> "; RPROMPT=""; print -s -- \'print -r -- __env_suggestion_probe__\'; (( $+functions[_zsh_autosuggest_start] )) && ZSH_AUTOSUGGEST_IGNORE_WIDGETS+=(_env_probe); _env_probe() { local b=$BUFFER s=$POSTDISPLAY; zle -I; [[ $s == probe__ ]] && print -r -- __SUGGESTION_OK__; [[ $b == \'print -r -- __env_suggestion_probe__\' && -z $s ]] && print -r -- __ACCEPT_OK__; [[ $b == *completion-target* ]] && print -r -- __TAB_OK__; [[ -z $b ]] && print -r -- __EMPTY_OK__; }; zle -N _env_probe; bindkey \'^X^T\' _env_probe; (( $+functions[compdef] )) && print -r -- __SOURCE_OK__\n')
             terminal.wait(b"\r\n__SOURCE_OK__\r\n", 25)
             terminal.settle()
             terminal.output.clear()
@@ -120,26 +144,26 @@ def main():
                 terminal.settle()
                 terminal.probe(b"\r\n__TAB_OK__\r\n")
                 print("OK Tab completes existing directory", flush=True)
-                terminal.reset()
-                terminal.send(b"\x12")
-                terminal.wait(b"__env_suggestion_probe__")
-                terminal.settle()
-                terminal.send("__env_suggestion_probe__")
-                terminal.settle()
-                terminal.send(b"\r")
-                terminal.settle()
-                terminal.output.clear()
-                terminal.probe(b"\r\n__ACCEPT_OK__\r\n")
-                print("OK fzf history selection", flush=True)
-                terminal.reset()
-                terminal.send(b"\x12")
-                terminal.wait(b"__env_suggestion_probe__")
-                terminal.settle()
-                terminal.send(b"\x1b")
-                terminal.settle()
-                terminal.output.clear()
-                terminal.probe(b"\r\n__EMPTY_OK__\r\n")
-                print("OK Escape cancels fzf", flush=True)
+            terminal.reset()
+            terminal.send(b"\x12")
+            terminal.wait(b"__env_suggestion_probe__")
+            terminal.settle()
+            terminal.send("__env_suggestion_probe__")
+            terminal.settle()
+            terminal.send(b"\r")
+            terminal.settle()
+            terminal.output.clear()
+            terminal.probe(b"\r\n__ACCEPT_OK__\r\n")
+            print("OK fzf history selection", flush=True)
+            terminal.reset()
+            terminal.send(b"\x12")
+            terminal.wait(b"__env_suggestion_probe__")
+            terminal.settle()
+            terminal.send(b"\x1b")
+            terminal.settle()
+            terminal.output.clear()
+            terminal.probe(b"\r\n__EMPTY_OK__\r\n")
+            print("OK Escape cancels fzf", flush=True)
             terminal.reset()
             terminal.send(b"\x1a")
             terminal.settle()
@@ -153,7 +177,7 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        main(globals().get("SHELL_KIND", "zsh"))
     except (OSError, RuntimeError) as error:
         print("FAIL " + str(error) + "; raw terminal output withheld", file=sys.stderr)
         raise SystemExit(1)

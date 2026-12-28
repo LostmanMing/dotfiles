@@ -8,7 +8,7 @@
 
 空机器初始化、clone 后激活、tmux prefix 未生效、复用 `~/dotfiles-nvim` 或子模块 SSH 卡住时，统一使用 `/env-setup`。不要从 `git clone --recurse-submodules` 或 blanket recursive submodule update 开始，也不要手写 `ln -sfn` 覆盖已有配置。
 
-该 skill 先运行 `scripts/environment.sh --check --module minimal`；已有合格的 Git、tmux 和 Neovim 时直接用 `bootstrap.sh --check/--apply`，不检查缺失的源码缓存或重新编译。仅缺少运行时依赖时再运行 `install.sh --check`，获准后调用 `install.sh --apply`，不让 Agent 重写安装流程。macOS/Debian/Ubuntu 都从官方 Git 发布 tag 编译 tmux 3.8a 与 Neovim 0.13.0，Homebrew/apt 只安装编译依赖。源码、构建缓存和版本化安装保留在仓库内被 Git 忽略的 `tmp_build/` 目录，可执行文件链接到 `/usr/local/bin`；`install.sh --link-only` 可直接恢复链接，不重新编译、不激活配置。升级用 `TMUX_VERSION`/`NVIM_VERSION` 指定 tag；仅更新脚本管理的二进制链接，拒绝覆盖无关系统文件，不改 rc、不装可选组件。已有依赖时可仅运行 `bootstrap.sh --apply`（tmux 最低 3.8a，3.8/3.8-rc 不满足）。tmux 会先在私有 socket 验证；只有用户明确许可时才 source 当前 server，且不会 kill/restart。Neovim 优先复用有效的 `~/dotfiles-nvim`，否则只初始化 pinned `.config/nvim` 子模块，不启动配置或插件安装。
+该 skill 先运行 `scripts/environment.sh --check --module minimal`；已有合格的 Git、tmux 和 Neovim 时用 `activate-shell.sh --check/--apply` 与 `bootstrap.sh --check/--apply`，不检查缺失的源码缓存或重新编译。最小范围含 fzf >= 0.59、Starship、共享别名和提示符主题；`activate-shell.sh` 复用已有工具、拒绝覆盖冲突配置，只追加受管 rc 加载行。仅缺少运行时依赖时再运行 `install.sh --check`，获准后调用 `install.sh --apply`，不让 Agent 重写安装流程。macOS/Debian/Ubuntu 都从官方 Git 发布 tag 编译 tmux 3.8a 与 Neovim 0.13.0，tmux/Neovim 不用 Homebrew/apt 的预编译版本。源码、构建缓存和版本化安装保留在仓库内被 Git 忽略的 `tmp_build/` 目录，可执行文件链接到 `/usr/local/bin`；`install.sh --link-only` 可直接恢复链接，不重新编译、不激活配置。升级用 `TMUX_VERSION`/`NVIM_VERSION` 指定 tag；仅更新脚本管理的二进制链接，拒绝覆盖无关系统文件，不改 rc、不装可选组件。仅激活 tmux/Neovim 配置可运行 `bootstrap.sh --apply`（tmux 最低 3.8a，3.8/3.8-rc 不满足）。tmux 会先在私有 socket 验证；只有用户明确许可时才 source 当前 server，且不会 kill/restart。Neovim 优先复用有效的 `~/dotfiles-nvim`，否则只初始化 pinned `.config/nvim` 子模块，不启动配置或插件安装。
 
 最小环境完成后必须立即告知用户并完成可执行的 source 验证；当前父 Shell 无法由子进程修改时，明确说明并给出对应 source 命令。随后用 AskUserQuestion 询问是否继续全量补全；用户同意后由 Agent 调用 `scripts/environment.sh --check`，按当前系统分模块列出所有依赖，逐项安装、复查、打勾。全量范围仅含 Shell、Git、tmux、Neovim/LSP/DAP 与 clangd，不包括 Claude 或 macOS 桌面组件。依赖缺失、版本过旧、已安装未激活与人工确认分开报告；每一步用 `scripts/run-step.sh` 留日志到忽略的 `tmp_build/logs/`，不得因命令返回 0 就把未验证功能标为完成。公共只读 submodule URL 默认用 HTTPS；需要 push 权限时只改对应工作树的本地 remote/config，不修改全局 Git config。
 
@@ -18,7 +18,7 @@
 
 维护本仓库时使用 `/develop-dotfiles`。涉及 Neovim（`.config/nvim/**` 或独立 `dotfiles-nvim` 仓库）必须进一步调用 `/develop-neovim`；涉及 `.config/tmux/**` 必须调用 `/develop-tmux`；跨 tmux/Neovim 的剪贴板或导航改动两者都调用。模块细节以各自 `AGENTS.md` 和代码为准。
 
-交互验收统一调用 `python3 .agents/skills/env-setup/scripts/verify-runtime.py`，选择 `zsh`、`tmux` 或 `nvim` 子命令，用模块的 `--help`/`--cases` 选择受影响场景；不再临时手写 PTY/Lua 驱动。未覆盖场景需扩展维护中的测试，跳过或缺依赖不得标为通过。
+交互验收统一调用 `python3 .agents/skills/env-setup/scripts/verify-runtime.py`，选择 `zsh`、`bash`、`tmux` 或 `nvim` 子命令，用模块的 `--help`/`--cases` 选择受影响场景；不再临时手写 PTY/Lua 驱动。未覆盖场景需扩展维护中的测试，跳过或缺依赖不得标为通过。
 
 ---
 

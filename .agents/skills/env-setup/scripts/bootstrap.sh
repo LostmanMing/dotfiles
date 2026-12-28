@@ -384,5 +384,5 @@ create_link "$CONFIG_HOME/nvim" "$NVIM_SOURCE" "Neovim" || exit 1
 }
 report_nvim_state "$NVIM_SOURCE"
 ok "Neovim binary was version-checked without starting the configuration"
-warn "deferred: TPM, fzf/tldr, ruby, yazi, plugins, LSP/DAP, Claude, and shell extras"
+warn "deferred: TPM, tldr, ruby, yazi, Neovim plugins, LSP/DAP, Claude, and optional shell extras"
 ok "base dotfiles activation complete"

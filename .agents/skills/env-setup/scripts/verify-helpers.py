@@ -115,6 +115,42 @@ def main():
                 else:
                     raise AssertionError("manual item accepted")
             print("OK one-item completion, maintenance suppression, protected Git preflight and exact recheck")
+            archive = Path(temp) / "fixture-fzf.tar.gz"
+            payload = b"#!/bin/sh\nprintf '0.74.4\\n'\n"
+            with complete.tarfile.open(archive, "w:gz") as release:
+                member = complete.tarfile.TarInfo("fzf")
+                member.size = len(payload)
+                release.addfile(member, io.BytesIO(payload))
+            checksum = complete.hashlib.sha256(archive.read_bytes()).hexdigest()
+            def copy_release(arguments):
+                assert arguments[-1].endswith("/releases/download/v0.74.4/fixture-fzf.tar.gz")
+                complete.shutil.copyfile(archive, arguments[arguments.index("--output") + 1])
+            target = home / ".local/bin/fzf"
+            with mock.patch.object(complete.os, "uname", return_value=SimpleNamespace(machine="x86_64")), mock.patch.object(complete.shutil, "which", return_value="curl"), mock.patch.object(complete, "command", side_effect=copy_release) as download_release:
+                fixture = ("junegunn/fzf", "0.74.4", {"x86_64": (archive.name, "0" * 64)})
+                with mock.patch.dict(complete.SHELL_RELEASES, {"fzf": fixture}):
+                    try:
+                        complete.install_linux_shell_tool("fzf", home)
+                    except RuntimeError as error:
+                        assert "checksum mismatch" in str(error)
+                    else:
+                        raise AssertionError("bad checksum accepted")
+                assert not target.exists()
+                fixture[2]["x86_64"] = (archive.name, checksum)
+                with mock.patch.dict(complete.SHELL_RELEASES, {"fzf": fixture}):
+                    complete.install_linux_shell_tool("fzf", home)
+                    assert target.read_bytes() == payload and os.access(target, os.X_OK)
+                    try:
+                        complete.install_linux_shell_tool("fzf", home)
+                    except RuntimeError as error:
+                        assert "existing executable preserved" in str(error)
+                    else:
+                        raise AssertionError("existing executable replaced")
+                    assert download_release.call_count == 2 and target.read_bytes() == payload
+            with mock.patch.object(complete.sys, "platform", "darwin"), mock.patch.object(complete.shutil, "which", return_value="brew"), mock.patch.object(complete.subprocess, "run", return_value=SimpleNamespace(returncode=0)), mock.patch.object(complete, "command") as brew:
+                complete.install_shell_tool("shell.fzf", home, "outdated")
+                assert brew.call_args.args[0] == ["brew", "upgrade", "fzf"]
+            print("OK minimum shell tools use targeted Homebrew upgrades and verified Linux archives without overwriting local tools")
             runtime = load("runtime/session")
             report = runtime.Report(home)
             def unavailable():
