@@ -19,7 +19,7 @@ from session import PrivateTmux, Report, Unavailable, shell_command
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parents[4]
-CASES = ("parsers", "lsp", "hover", "python-dap", "notifications", "plugin-notifications", "lsp-progress", "search", "editing", "theme", "quit-safety", "folds", "definitions", "search-benchmark")
+CASES = ("parsers", "lsp", "hover", "python-dap", "notifications", "plugin-notifications", "lsp-progress", "search", "editing", "theme", "quit-safety", "folds", "definitions", "diffview", "search-benchmark")
 SERVERS = {
     "lua_ls": ("lua-language-server", "sample.lua"),
     "bashls": ("bash-language-server", "sample.sh"),
@@ -115,7 +115,9 @@ class Neovim:
     def rpc(self, code):
         result = subprocess.run([self.binary, "--server", self.socket, "--remote-expr", "luaeval(" + json.dumps(code) + ")"], env=self.session.env, capture_output=True, text=True, timeout=5)
         if result.returncode:
-            raise RuntimeError("private Neovim RPC failed")
+            with (self.directory / 'nvim-rpc-errors.log').open('a') as stream:
+                stream.write(result.stderr)
+            raise RuntimeError("private Neovim RPC failed; inspect nvim-rpc-errors.log")
         return result.stdout.strip()
 
     def state(self):
@@ -712,6 +714,57 @@ class Neovim:
             raise RuntimeError('definition lookup modified the project index/build files')
         self.rpc("_G.env_verify_prepare('sample.txt',1,0)")
 
+    def diffview(self):
+        self.rpc("_G.env_verify_prepare('sample.txt',1,0)")
+        project = self.directory / 'diffview-project'
+        project.mkdir()
+        source = project / 'alpha.txt'
+        source.write_text('first\nsecond\nthird\nfourth\nfifth\n')
+        subprocess.run(['git', 'init', '-q', str(project)], check=True, timeout=10)
+        subprocess.run(['git', '-C', str(project), 'add', 'alpha.txt'], check=True, timeout=10)
+        subprocess.run(['git', '-C', str(project), '-c', 'user.name=Runtime Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'], check=True, timeout=10)
+        source.write_text('first\nINITIAL_DIFF\nthird\nfourth\nfifth\n')
+        original_directory = self.rpc('vim.fn.getcwd()')
+        self.rpc('vim.cmd.lcd(%s)' % json.dumps(str(project)))
+        self.rpc('vim.cmd.edit(%s)' % json.dumps(str(source)))
+        self.session.send(' gv')
+        self.wait(lambda: self.rpc("(function() local v=package.loaded['diffview.lib'] and require('diffview.lib').get_current_view(); return v and v.ready and v.initialized and 1 or 0 end)()") == '1', 15, 'Diffview public open')
+        tab = self.rpc('vim.api.nvim_get_current_tabpage()')
+
+        def view():
+            return json.loads(self.rpc("(function() local v=require('diffview.lib').get_current_view(); if not v then return '{}' end; local paths={}; for _, f in v.files:iter() do paths[#paths+1]=f.path end; local windows={}; for _,w in ipairs(vim.api.nvim_tabpage_list_wins(v.tabpage)) do local b=vim.api.nvim_win_get_buf(w); if vim.api.nvim_buf_get_name(b)==%s then windows[#windows+1]={win=w,buf=b,diff=vim.wo[w].diff,modified=vim.bo[b].modified,text=table.concat(vim.api.nvim_buf_get_lines(b,0,-1,false),'\\n')} end end; return vim.json.encode({paths=paths,windows=windows}) end)()" % json.dumps(str(source))))
+
+        self.wait(lambda: any('INITIAL_DIFF' in w['text'] for w in view().get('windows', [])), 10, 'Diffview initial working file')
+        self.session.capture('diffview-initial')
+        source.write_text('first\nEXTERNAL_DIFF\nthird\nfourth\nfifth\n')
+        self.wait(lambda: any('EXTERNAL_DIFF' in w['text'] for w in view().get('windows', [])), 10, 'native external disk reload inside Diffview')
+        if not all(w['diff'] for w in view()['windows']):
+            raise RuntimeError('disk reload disabled working-file diff mode')
+        self.session.capture('diffview-disk-reloaded')
+        added = project / 'new-file.txt'
+        added.write_text('NEW_DIFF_FILE\n')
+        self.rpc("vim.api.nvim_exec_autocmds('FocusGained',{})")
+        self.wait(lambda: 'new-file.txt' in view().get('paths', []), 8, 'new disk file refreshed on terminal focus')
+        self.session.capture('diffview-new-file')
+        working = view()['windows'][0]['buf']
+        self.rpc("(function() vim.bo[%s].readonly=true; vim.api.nvim_buf_set_lines(%s,1,2,false,{'UNSAVED_DIFF_EDIT'}); vim.api.nvim_exec_autocmds('FocusGained',{}); return 1 end)()" % (working, working))
+        self.wait(lambda: '暂缓自动刷新' in self.ui2('msg')['text'], 8, 'modified diff buffer pauses automatic refresh')
+        if self.rpc('vim.bo[%s].modified and 1 or 0' % working) != '1' or source.read_text().splitlines()[1] != 'EXTERNAL_DIFF':
+            raise RuntimeError('automatic refresh overwrote or saved unsaved diff edits')
+        self.session.capture('diffview-unsaved-preserved')
+        self.rpc("(function() vim.api.nvim_buf_set_lines(%s,1,2,false,{'EXTERNAL_DIFF'}); vim.bo[%s].modified=false; vim.bo[%s].readonly=false; return 1 end)()" % (working, working, working))
+        source.write_text('first\nsecond\nthird\nfourth\nfifth\n')
+        self.wait(lambda: 'alpha.txt' not in view().get('paths', []), 8, 'reverted disk file removed from Diffview')
+        self.session.capture('diffview-reverted-file')
+        subprocess.run(['git', '-C', str(project), 'add', 'new-file.txt'], check=True, timeout=10)
+        self.rpc("vim.api.nvim_exec_autocmds('FocusGained',{})")
+        self.wait(lambda: 'new-file.txt' in self.rpc("(function() local v=require('diffview.lib').get_current_view(); return vim.json.encode(vim.tbl_map(function(f) return f.path end,v.files.staged)) end)()"), 8, 'external stage refresh')
+        self.session.capture('diffview-external-staged')
+        self.session.send(' gV')
+        self.wait(lambda: self.rpc('vim.api.nvim_get_current_tabpage()') != tab, 10, 'Diffview public close')
+        self.rpc('vim.cmd.lcd(%s)' % json.dumps(original_directory))
+        self.rpc("_G.env_verify_prepare('sample.txt',1,0)")
+
     def search_benchmark(self, project, repeats):
         fcntl.ioctl(self.session.fd, termios.TIOCSWINSZ, struct.pack('HHHH', 45, 160, 0, 0))
         self.wait(lambda: self.rpc('vim.o.columns') == '160', 8, 'benchmark terminal resize')
@@ -884,6 +937,8 @@ def main():
                 report.case(case, nvim.folds)
             elif case == 'definitions':
                 report.case(case, nvim.definitions)
+            elif case == 'diffview':
+                report.case(case, nvim.diffview)
             elif case == 'search-benchmark':
                 report.case(case, lambda: nvim.search_benchmark(args.search_project.resolve(), args.search_repeats))
         try:
