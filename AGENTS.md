@@ -12,6 +12,10 @@
 
 最小环境完成后必须立即告知用户并完成可执行的 source 验证；当前父 Shell 无法由子进程修改时，明确说明并给出对应 source 命令。随后用 AskUserQuestion 询问是否继续全量补全；用户同意后由 Agent 调用 `scripts/environment.sh --check`，按当前系统分模块列出所有依赖，逐项安装、复查、打勾。全量范围仅含 Shell、Git、tmux、Neovim/LSP/DAP 与 clangd，不包括 Claude 或 macOS 桌面组件。依赖缺失、版本过旧、已安装未激活与人工确认分开报告；每一步用 `scripts/run-step.sh` 留日志到忽略的 `tmp_build/logs/`，不得因命令返回 0 就把未验证功能标为完成。公共只读 submodule URL 默认用 HTTPS；需要 push 权限时只改对应工作树的本地 remote/config，不修改全局 Git config。
 
+## 容器环境持久化
+
+仓库放在持久卷时，复用忽略的 `tmp_build/src`、`tmp_build/install`；Agent 与开发环境状态用 `scripts/persist.py backup|restore`（位于 env-setup skill）保存到 `tmp_build/persist/`。用 `--env`、`--agent NAME`、`--path .PATH` 选择内容；默认只预览，只有明确要求迁移时才 `--apply`。先退出 Agent/编辑器，再备份；新容器先恢复缺失路径，再启动 Agent 和执行 `/env-setup`。恢复不覆盖现有文件，目录用软链、独立文件复制。备份可能含登录凭证和会话，禁止加入 Git 或上传；保持挂载路径、UID 和工作目录一致，详见 README。
+
 ## 开发 Skill 路由
 
 通用项目技能位于 `.agents/skills/<skill-name>/SKILL.md`，供支持该目录的 Agent 直接发现；其他宿主按各自原生方式注册同一份技能。刷新与查看技能的命令以当前宿主为准。

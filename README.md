@@ -66,6 +66,25 @@ The tmux/Neovim checks use private attached clients, keep the active server/conf
 
 The inventory covers minimum tools, build dependencies, the current Shell, Git/Delta, tmux tools, Neovim plugins plus each configured LSP/parser and DAP dependency, and clangd. `[x]` means the dependency check passed, `[ ]` means missing/outdated/inactive, and `[-]` needs manual verification; installed files are not a substitute for feature tests. Installation and Agent-led steps write timestamped, exit-code-bearing logs under ignored `tmp_build/logs/`. Logs do not dump command arguments or environment variables, but command output must still be checked/redacted before sharing.
 
+## Recovering after a container is destroyed
+
+Keep the whole checkout on a **private persistent mount**, at the same path if possible. `tmp_build/` is already Git-ignored: `src/` and `install/` retain the source builds, and `persist/` holds the private backups. Stop the agents and editors before copying; do not run two containers against the same live profile at once.
+
+```bash
+scripts=~/dotfiles/.agents/skills/env-setup/scripts # adjust to your mounted checkout
+# Before destroying the old container (omit --apply to preview):
+python3 "$scripts/persist.py" backup --env --agent qoder --agent claude --apply
+
+# In the new container, before first launch of agents, Neovim or TPM:
+python3 "$scripts/persist.py" restore --env --agent qoder --agent claude --apply
+bash "$scripts/install.sh" --link-only # if the saved builds run on this image
+# Then run /env-setup to activate the configs and complete missing system dependencies.
+```
+
+Select only the agents you use, repeat `--agent NAME` for other `~/.NAME` directories, or pass `--path .config/example` for specific paths. `--env` saves Neovim data/state (including plugins, parsers and Mason), TPM plugins, ble.sh, and home-installed fzf/Starship if present. Agent binaries and system packages are reinstalled on the new image; shell/Git identity and unrelated home files are not collected by default. Nested symlinks are kept without copying their targets, so keep those paths available separately. Source builds and native plugins are best reused with the same image, architecture and mount paths; use `--profile NAME` for independent containers or incompatible images.
+
+Restore refuses to replace existing files or unrelated symlinks. Restored directories are live symlinks into the saved data; future writes go to the persistent mount. Standalone files such as `~/.claude.json` are copied instead because the client may replace them atomically; run `backup` again before destroying the container to capture their changes. Keep the mount private (same UID across containers); its contents may contain credentials and conversations. Some sessions depend on absolute workspace paths or login state, so keep the workspace paths and re-authenticate when needed. Git ignore is not encryption or protection against losing the persistent volume.
+
 ## Agent Skills
 
 | Skill | Purpose |

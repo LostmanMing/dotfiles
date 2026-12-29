@@ -4,6 +4,9 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 from types import SimpleNamespace
 import tempfile
 from unittest import mock
@@ -23,7 +26,82 @@ def invoke(module, *arguments):
         module.main()
 
 
+def verify_persistence():
+    with tempfile.TemporaryDirectory(prefix="verify-persist-") as temp:
+        base = Path(temp).resolve()
+        scripts = base / "repo/.agents/skills/env-setup/scripts"
+        scripts.mkdir(parents=True)
+        repo = base / "repo"
+        old_home, new_home, blocked_home = (base / name for name in ("old", "new", "blocked"))
+        for home in (old_home, new_home, blocked_home):
+            home.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=5)
+        (repo / ".gitignore").write_text("/tmp_build/\n")
+        shutil.copy2(SCRIPTS / "persist.py", scripts)
+        src = old_home / ".qoder"
+        src.mkdir()
+        (src / "session").write_text("fixture-private-session")
+        (src / "nested").symlink_to("session")
+        outside = base / "outside"
+        outside.write_text("fixture-external")
+        (src / "external").symlink_to(outside)
+        os.mkfifo(src / "transient")
+        (repo / ".claude").mkdir()
+        (repo / ".claude" / "settings.json").write_text("fixture-config")
+        (old_home / ".claude").symlink_to(repo / ".claude")
+        (old_home / ".claude.json").write_text("fixture-private-state")
+        plugins = old_home / ".local/share/nvim/lazy/plugin/.git"
+        plugins.mkdir(parents=True)
+        (plugins / "HEAD").write_text("ref: refs/heads/main\n")
+        store = repo / "tmp_build/persist"
+
+        def run(mode, home, *flags, success=True):
+            env = dict(os.environ, HOME=str(home), XDG_DATA_HOME="", XDG_STATE_HOME="")
+            completed = subprocess.run([sys.executable, "-I", str(scripts / "persist.py"), mode, "--env", "--agent", "qoder", "--agent", "claude", *flags], env=env, capture_output=True, text=True, timeout=10)
+            assert "fixture-private" not in completed.stdout + completed.stderr
+            assert (completed.returncode == 0) == success, completed.stdout + completed.stderr
+            return completed.stdout + completed.stderr
+
+        run("backup", old_home)
+        assert not store.exists()
+        (repo / ".gitignore").write_text("")
+        assert "non-ignored" in run("backup", old_home, "--apply", success=False)
+        assert not store.exists()
+        (repo / ".gitignore").write_text("/tmp_build/\n")
+        run("backup", old_home, "--apply")
+        assert store.stat().st_mode & 0o077 == 0
+        assert not src.is_symlink() and (src / "session").is_file()
+        run("restore", new_home)
+        assert not list(new_home.iterdir())
+        (blocked_home / ".claude").symlink_to(base / "missing")
+        assert "existing path preserved" in run("restore", blocked_home, "--apply", success=False)
+        assert not (blocked_home / ".qoder").exists() and (blocked_home / ".claude").is_symlink()
+        run("restore", new_home, "--apply")
+        run("restore", new_home, "--apply")
+        qoder = new_home / ".qoder"
+        assert qoder.is_symlink() and (qoder / "nested").read_text() == "fixture-private-session"
+        assert (qoder / "external").is_symlink() and (qoder / "external").readlink() == outside
+        assert not (qoder / "transient").exists()
+        assert (new_home / ".claude").is_symlink()
+        assert (new_home / ".claude/settings.json").read_text() == "fixture-config"
+        assert (new_home / ".local/share/nvim/lazy/plugin/.git/HEAD").is_file()
+        state = new_home / ".claude.json"
+        assert not state.is_symlink() and state.read_text() == "fixture-private-state"
+        assert state.stat().st_mode & 0o077 == 0
+        (qoder / "session").write_text("new message")
+        state.write_text("new state")
+        assert "already persistent" in run("backup", new_home, "--apply")
+        next_home = base / "next"
+        next_home.mkdir()
+        run("restore", next_home, "--apply")
+        assert (next_home / ".qoder/session").read_text() == "new message"
+        assert (next_home / ".claude.json").read_text() == "new state"
+        assert (src / "session").read_text() == "fixture-private-session"
+    print("OK private container backup, ignored storage, no-clobber restore, and live session persistence")
+
+
 def main():
+    verify_persistence()
     fetch = load("fetch-plugin")
     complete = load("complete-item")
     with tempfile.TemporaryDirectory(prefix="verify-setup-helpers.") as temp:

@@ -37,6 +37,12 @@ Resolve the physical `<SKILL_DIR>` and its `../../..` as `<DOTFILES_ROOT>`. Use 
 - Dedicated program-source worktrees must have the expected origin and no tracked changes. Fetch only the selected missing release tag and preserve build caches/old runtimes. Never fetch/reset/checkout an existing dotfiles-nvim configuration worktree or blanket-initialize submodules.
 - Reject unrelated executable/configuration collisions, unsupported systems and build errors. Never bypass signing, cloud-shell restrictions or failed package-manager checks.
 
+## Persistent containers
+
+- When the checkout lives on a private persistent mount, leave its ignored `tmp_build/src` and `tmp_build/install` in place. `persist.py backup --env --agent qoder --agent claude` and `persist.py restore --env --agent qoder --agent claude` preview the selected paths; only add `--apply` for an explicit backup/restore request. Do not inspect agent data contents or sweep the home directory; select installed agents with repeated `--agent` or specific dot paths with `--path`.
+- Stop agents/editors before copying. Restore into the new home before starting them and before provisioning runtime data. Existing destinations are never overwritten. Restored directories are live links; standalone files such as `.claude.json` are copied and need another backup after changes. Use the same UID, image/architecture and workspace paths for reuse, with separate `--profile` for independent containers. Never upload or stage `tmp_build/persist`.
+- If saved tmux/Neovim binaries run on the new image, use `install.sh --link-only`, then follow the minimum workflow to activate configuration and recheck missing dependencies. Do not skip dependency checks merely because state was restored. System packages and agent clients must be present on the new image; session resumption can also require login and the original project paths.
+
 ## Logs
 
 - `install.sh --apply/--link-only` records phases, timestamps, source commits, output, failure phase/line and exit code in `tmp_build/logs/env-setup-*.log`. `--check` remains read-only.
