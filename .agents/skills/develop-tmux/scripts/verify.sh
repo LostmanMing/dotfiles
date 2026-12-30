@@ -61,10 +61,8 @@ printf 'OK    shell syntax (%d scripts)\n' "${#shell_files[@]}"
 tmp=$(mktemp -d)
 socket="$tmp/tmux.sock"
 home="$tmp/home"
-mkdir -p "$home/.config" "$home/.tmux/plugins/tpm"
+mkdir -p "$home/.config"
 ln -s "$config_dir" "$home/.config/tmux"
-printf '#!/usr/bin/env sh\nexit 0\n' > "$home/.tmux/plugins/tpm/tpm"
-chmod +x "$home/.tmux/plugins/tpm/tpm"
 
 cleanup() {
     HOME="$home" env -u TMUX "$tmux_bin" -S "$socket" kill-server 2>/dev/null || true
@@ -124,7 +122,10 @@ else
         assert_binding "$key" display-popup
     done
 fi
+assert_binding Enter copy-mode
+assert_binding Space next-layout
 assert_binding p paste-buffer
+assert_equal plugin-option '' "$(tx show-options -gqv @plugin)"
 for key in n P; do
     output=$(tx list-keys -T prefix | awk -v key="$key" '$1 == "bind-key" && $2 == "-T" && $3 == "prefix" && $4 == key')
     assert_equal "prefix-$key-binding" "" "$output"
@@ -176,7 +177,7 @@ if command -v fzf >/dev/null 2>&1; then
     assert_equal tree-leaf-enter accept "$("$config_dir/scripts/ai-pick.sh" --tree "$tree_state" select %21 /projects/api)"
 fi
 
-for tool in fzf tldr nvim rg yazi ruby; do
+for tool in fzf tldr nvim rg yazi; do
     command -v "$tool" >/dev/null 2>&1 || printf 'WARN  optional command not found: %s\n' "$tool"
 done
 

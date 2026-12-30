@@ -25,7 +25,7 @@
 ## 可重复加载
 
 - `terminal-features`、`terminal-overrides` 等 append 型配置必须先恢复/清理再追加，连续 source 不得累积。
-- TPM 路径显式保持为 `~/.tmux/plugins/`，避免 XDG 配置目录改变插件安装位置。
+- 原生复制模式跳转不加载第三方插件；验证使用没有插件目录的隔离 HOME。
 
 ## 真实验证
 

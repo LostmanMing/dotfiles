@@ -14,17 +14,13 @@
 | fzf >= 0.59 | popup/选择器界面 | Ubuntu 22.04 apt 的 0.29 太旧，安装步骤见下 |
 | tldr | `prefix + ?` 命令速查 | 首次运行需 `tldr --update` 下载页面缓存 |
 | yazi | `prefix + y` 浮窗文件管理器 | 可选；未安装时只显示提示，不影响其他功能。安装步骤见下 |
-| Git | 拉取仓库/插件 | Phase 1 克隆 dotfiles 需要；Phase 2 安装 TPM 插件时也需要 |
+| Git | 拉取仓库 | 克隆 dotfiles 时需要 |
 | Python 3 | macOS 动画 burst | 旧 server 的状态栏和 choose-tree 动画使用标准库实现非阻塞锁与独立进程组，不需要安装 GNU setsid/flock |
-| TPM | 插件管理器 | 可选；只在需要 tmux-jump 等 TPM 插件时安装：`git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm`。基础 prefix/分屏/窗口配置不依赖 TPM |
 | 剪贴板工具 | 视终端而定 | 复制走**两条并行**的路：`set-clipboard on` 的 OSC 52，加上探到的本地工具（`pbcopy`/`wl-copy`/`xclip`/`clip.exe`）。终端支持 OSC 52 就不需要工具；**不支持的话就得靠 SSH X11 转发 + `xclip`**（实测有这样的机器） |
 
-### 插件依赖（按需）
+### 原生跳转与跨窗导航
 
-| 插件 | 依赖 | 说明 |
-|------|------|------|
-| tmux-jump | `ruby` | 跳转脚本用 ruby 运行，PATH 里必须有 `ruby` |
-| vim-tmux-navigator | Neovim | nvim 侧装 `christoomey/vim-tmux-navigator`；tmux 侧是 tmux.conf 原生绑定，不依赖 TPM |
+`prefix + Enter` 进入 vi 复制模式；`prefix + Space` 保留默认布局切换。复制模式下，使用 tmux 原生 `f` / `F`、`;` / `,`、`/` / `?` 和 `n` / `N`，不需要第三方插件。`Ctrl-h/j/k/l` 在 tmux 侧也使用原生绑定，Neovim 侧仍使用 `vim-tmux-navigator`。
 
 ### 基础环境安装（tmux 最低 3.8a）
 
@@ -39,8 +35,6 @@ bash ~/dotfiles/.agents/skills/env-setup/scripts/install.sh --link-only
 
 新版 client 可连接现有旧 server，但 `tmux -V` 只显示 client 版本；服务端版本用 `tmux display-message -p '#{version}'`。不要为了升级强杀仍有工作的 server：现有会话全部自然结束后，下次启动会使用新 binary；`--source-active-tmux` 也要求 server >= 3.8a。
 
-- **ruby**: `apt install ruby` / `brew install ruby`
-
 ## Installation
 
 空机器或 clone 后的基础激活统一调用 `/env-setup`。它会先检查碰撞，只创建缺失的 `~/.config/tmux` 链接，用私有 socket 连续加载配置并验证 `prefix=C-z`；只有用户明确许可时才 source 活跃 server，绝不 kill/restart。无 skill host 时直接运行：
@@ -50,16 +44,11 @@ bash ~/dotfiles/.agents/skills/env-setup/scripts/install.sh --link-only
 ~/dotfiles/.agents/skills/env-setup/scripts/bootstrap.sh --apply
 ```
 
-不要在这里手写 `ln -sfn` 或默认-socket 验证命令替代脚本。基础 prefix/分屏/窗口/pane 导航不依赖 TPM、fzf、tldr、ruby 或 yazi。
+不要在这里手写 `ln -sfn` 或默认-socket 验证命令替代脚本。基础 prefix/分屏/窗口/pane 导航和复制模式跳转不依赖外部工具。
 
-需要插件和 popup 工具时再按需安装：
+需要 popup 工具时再按需安装：
 
 ```bash
-[ -d ~/.tmux/plugins/tpm ] || git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm
-# 在 tmux 内按 prefix + I 拉取插件（prefix = Ctrl+z）
-
-command -v ruby || echo "请先安装 ruby"
-chmod +x ~/.config/tmux/scripts/*.sh
 
 # prefix + a 和 prefix + ? 需要 fzf >= 0.59；Ubuntu 22.04 的 apt 版本过旧。
 curl -fsSL https://github.com/junegunn/fzf/releases/download/v0.74.2/fzf-0.74.2-linux_amd64.tar.gz \
@@ -81,7 +70,7 @@ tldr --update
 ~/dotfiles/.agents/skills/develop-tmux/scripts/verify.sh --interactive
 ```
 
-第一条检查 shell 语法、配置连续加载和关键绑定；第二条调用统一的 `verify-runtime.py tmux`，自动附着私有 client 验证导航/粘贴、路径选择与取消、Yazi、tmux-jump，保存逐项报告和截图。尚未覆盖的场景需扩展维护中的测试，不临时手写驱动；缺依赖返回 2，不算通过。只有隔离验证通过后，才按用户许可 source 活跃 server。
+第一条检查 shell 语法、配置连续加载和关键绑定；第二条调用统一的 `verify-runtime.py tmux`，自动附着私有 client 验证导航/粘贴、路径选择与取消、Yazi、原生复制模式跳转，保存逐项报告和截图。尚未覆盖的场景需扩展维护中的测试，不临时手写驱动；缺依赖返回 2，不算通过。只有隔离验证通过后，才按用户许可 source 活跃 server。
 
 ### 版本下限
 
@@ -95,7 +84,6 @@ tldr --update
 | Claude Code | 实测 2.1.161 / 2.1.220 可用。`claude agents` 子命令的下限是 2.1.139，`sessions/*.json` 是它的后端，**推测**同批引入，未实测更早版本 | `~/.claude/sessions/<pid>.json` 的 `status` / `procStart` / `cwd` / `kind` 字段。**`kind` 缺失的记录会被整条丢弃**（照抄 Claude 自己的行为），所以更早版本若不写 `kind` 就全都不认 | Claude 的 pane 永远没图标，qodercli 不受影响 |
 | 平台 | Linux | `procStart` 与 `/proc/<pid>/stat` 第 22 字段（starttime）对齐、从 `tty_nr` 解 `/dev/pts/N` | macOS 上 Claude 侧完全失效 |
 | awk | mawk / gawk 均可 | 只用 POSIX 子集。但 mawk 的 `length`/`substr` 按**字节**算，所以代码里刻意不截断中文摘要、前导字形也显式列举而不用 `[^ ]` | 中文被截成半个字符 |
-| ruby | 任意 | tmux-jump 插件 | `prefix + Space s` 报 `returned 127` |
 
 ### 剪贴板互通
 
@@ -214,9 +202,7 @@ tldr --update
 
 ## 排错
 
-- **tmux-jump 报 `returned 127`**：多为 `ruby` 未安装，或插件未 `prefix + I` 安装到 `~/.tmux/plugins/tmux-jump`。先 `command -v ruby` 和 `ls ~/.tmux/plugins/tmux-jump`。
-- **TPM 插件全部静默不生效**：检查 `TMUX_PLUGIN_MANAGER_PATH`。配置在 XDG 路径（`~/.config/tmux/`）时 TPM 默认装到 `~/.config/tmux/plugins/`，与实际的 `~/.tmux/plugins/` 不一致会导致全部插件不加载。本配置已在 tmux.conf 里显式指定为 `~/.tmux/plugins/`。
-- **`git status` 里出现 tmux 插件文件**：老机器上若在显式指定 `TMUX_PLUGIN_MANAGER_PATH` 之前装过插件，`.config/tmux/plugins/` 会留下残留；而 `.config/tmux` 软链到本仓库，于是这些文件出现在 `git status` 里，并可能被 `ga`（`git add --all`）误提交。这些插件从未进入仓库历史，属于纯本地残留，直接删即可：`rm -rf <dotfiles>/.config/tmux/plugins`。仓库 `.gitignore` 已加 `.config/tmux/plugins/` 兜底。
+- **按 `prefix + Space` 仍进入旧 `jump` 子表**：先用 `tmux list-keys -T prefix Space` 只读检查活跃 server 的绑定。新 server 的 `prefix + Space` 切换布局，跳转用 `prefix + Enter`；不要为更新现有键位而重启仍有工作的 server。旧插件目录保留，不自动删除。
 - **AI 状态图标不显示**：format 读的是 `@ai_state`，它由 `ai-status.sh` 每 2 秒写入；qodercli 那一侧的输入仍是 `pane_title` 里的 `| Working` / `| Action Required` / `| Ready`，它若在未来版本改了这个格式，所有 qodercli pane 都会被判为非 AI，四处**静默**退回原样（不报错，所以不容易察觉）。排查顺序：
   1. `~/.config/tmux/scripts/ai-panes.sh` —— 第一列该是 `wait`/`busy`/`idle`，全空说明判定挂了
   2. `tmux list-panes -a -F '#{pane_title}'` —— 看 qodercli 的格式是否还是 `<图标> <摘要> | <状态>`

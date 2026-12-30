@@ -9,17 +9,9 @@ Use `/env-setup` for fresh-machine or post-clone activation. It collision-checks
 ~/dotfiles/.agents/skills/env-setup/scripts/bootstrap.sh --apply
 ```
 
-This base step does not need TPM, fzf, tldr, ruby, or yazi. Without them, `prefix=C-z`, splits, windows, and pane navigation still work; only their corresponding plugins or popup tools are unavailable.
+The tmux configuration does not require third-party plugins. Copy mode, jumps, splits, and pane navigation work without popup tools.
 
-### Optional plugins and popup tools
-
-```bash
-# TPM plugin manager; install it only when tmux-jump or another TPM plugin is wanted.
-[ -d ~/.tmux/plugins/tpm ] || git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm
-
-# Press prefix + I inside tmux, then verify the tmux-jump runtime dependency.
-command -v ruby || echo "tmux-jump 需要 ruby"
-```
+### Popup tools
 
 `prefix + c/f/?/a` requires `fzf >= 0.59`; `prefix + ?` also needs `tldr --update`, and `prefix + y` needs yazi. tmux 最低 **3.8a**（官方 tag 源码编译，保留在仓库 `tmp_build/`；脚本入口见 `AGENTS.md`）。See `AGENTS.md` for the full dependency list and Ubuntu 22.04 tmux/fzf installation details.
 
@@ -27,16 +19,11 @@ command -v ruby || echo "tmux-jump 需要 ruby"
 
 ## Prefix: `Ctrl+z`
 
-## Plugins
+## 原生跳转
 
-| 插件 | 作用 |
-|------|------|
-| vim-tmux-navigator | `Ctrl+hjkl` nvim ↔ tmux 无缝导航（tmux 侧为原生绑定，不依赖 TPM；nvim 侧装 christoomey/vim-tmux-navigator） |
-| tmux-jump | `prefix + Space` 再按 `s`，easymotion 式跳转光标（需 ruby） |
+`Ctrl-z` → `Enter` 进入复制模式；`Ctrl-z` → `Space` 保留 tmux 默认的布局切换。`f{字符}` / `F{字符}` 在当前行向前／向后跳，`;` 重复、`,` 反向重复。跨行用 `/` 向前搜索或 `?` 向后搜索，`n` / `N` 跳转，`Esc` / `q` 退出。原生跳转不显示 EasyMotion 式字母标签。
 
-### 插件用法
-
-- **tmux-jump**：`prefix + Space` 进入 `jump` 子表（状态栏左侧会显示 `jump`）→ 按 `s` → 输入一个目标字符 → 屏幕上该字符处标字母 → 按字母把光标跳过去；`Esc` 退出子表。
+`Ctrl-h/j/k/l` 的 tmux 侧用原生绑定；Neovim 侧仍用 `vim-tmux-navigator`。已有 server 重载后可能保留旧插件键位；不需要重启工作中的 server，新 server 不加载旧插件。
 
 ## Clipboard
 

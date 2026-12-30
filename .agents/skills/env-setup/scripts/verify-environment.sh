@@ -62,6 +62,9 @@ DOTFILES_SHELL=bash bash "$CHECK" --check --module shell --tsv > "$TMP/bash.tsv"
 grep -Fq shell.ble "$TMP/bash.tsv" || fail 'Bash line editor not listed'
 if grep -Fq shell.autosuggestions "$TMP/bash.tsv"; then fail 'Bash checklist included Zsh plugins'; fi
 pass 'checklists select the actual Shell'
+bash "$CHECK" --check --module tmux --tsv > "$TMP/tmux.tsv" || true
+grep -Fq 'tmux.yazi' "$TMP/tmux.tsv" || fail 'optional Yazi was not listed'
+if grep -Eq 'tmux\.(tpm|jump|ruby)' "$TMP/tmux.tsv"; then fail 'removed plugin dependencies are still listed'; fi
 TEST_TMUX_VERSION=3.8 bash "$CHECK" --check --module minimal --tsv > "$TMP/old.tsv" || true
 grep -Fq $'minimal\tminimal.tmux\toutdated' "$TMP/old.tsv" || fail 'tmux 3.8 not rejected'
 TEST_FZF_VERSION=0.48 bash "$CHECK" --check --module minimal --tsv > "$TMP/old-fzf.tsv" || true

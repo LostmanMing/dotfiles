@@ -79,8 +79,6 @@ probe() {
                 [[ "$(git config --global --get delta.syntax-theme 2>/dev/null)" == TwoDark ]] &&
                 [[ "$(git config --global --get delta.true-color 2>/dev/null)" == always ]]; then STATUS=ok; return; fi
             STATUS=inactive; DETAIL='personal Git include not effective'; return ;;
-        tmux.tpm) [[ -x "$HOME/.tmux/plugins/tpm/tpm" ]] && { STATUS=ok; return; } ;;
-        tmux.jump) [[ -f "$HOME/.tmux/plugins/tmux-jump/scripts/tmux-jump.sh" ]] && { STATUS=ok; return; } ;;
         nvim.plugins)
             python3 - "$HOME/.config/nvim/lazy-lock.json" "$DATA_HOME/nvim/lazy" <<'PY' >/dev/null 2>&1 && { STATUS=ok; DETAIL='plugin directories present; verify startup and native builds separately'; return; }
 import json, pathlib, sys
@@ -204,9 +202,6 @@ else
 fi
 item git git.delta delta delta '' 'brew git-delta / cargo install git-delta'
 item git git.config 'Git personal include' '' '' 'append/include repository .gitconfig; preserve identity and network settings'
-item tmux tmux.tpm TPM '' '' 'clone tmux-plugins/tpm; do not replace existing checkout'
-item tmux tmux.ruby Ruby ruby '' 'brew/apt ruby'
-item tmux tmux.jump tmux-jump '' '' 'TPM installs schasse/tmux-jump on a private server first'
 item tmux tmux.fzf 'fzf >= 0.59' fzf 0.59 'reuse Shell fzf'
 item tmux tmux.tldr tldr tldr '' 'brew/apt tldr; first cache initialization with tldr --update'
 item tmux tmux.yazi Yazi yazi '' 'brew yazi / official platform release; do not use deprecated cargo packages'

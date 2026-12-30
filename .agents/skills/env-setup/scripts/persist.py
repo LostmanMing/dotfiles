@@ -54,7 +54,7 @@ def selection(args, home):
             if ".." in relative.parts:
                 raise ValueError(f"{var} must not contain '..'")
             selected[relative / "nvim"] = False
-        for path in (".tmux/plugins", ".local/share/blesh", ".local/bin/fzf", ".local/bin/starship"):
+        for path in (".local/share/blesh", ".local/bin/fzf", ".local/bin/starship"):
             selected[Path(path)] = False
     for agent in args.agent:
         if not NAME.fullmatch(agent):
@@ -199,7 +199,7 @@ def main():
     parser.add_argument("mode", choices=("backup", "restore"))
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--profile", default="default", help="separate incompatible images or independent containers")
-    parser.add_argument("--env", action="store_true", help="include Neovim data/state, TPM plugins, ble.sh and local fzf/Starship")
+    parser.add_argument("--env", action="store_true", help="include Neovim data/state, ble.sh and local fzf/Starship")
     parser.add_argument("--agent", action="append", default=[], help="include ~/.NAME; repeat for each agent")
     parser.add_argument("--path", action="append", default=[], help="include an explicit HOME-relative dot path; repeat as needed")
     args = parser.parse_args()

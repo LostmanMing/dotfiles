@@ -166,7 +166,7 @@ cargo install git-delta        # 或从 GitHub Release 下 delta 二进制
 
 > 详见 `.config/tmux/README.md`
 
-根 dotfiles 集成统一运行 `/env-setup`；它先创建安全链接并在私有 socket 验证，只有用户明确许可才 source 当前 server。完成后即可使用 `prefix=C-z`、`h/j/k/l` 导航和 `\`/`-` 分屏；TPM、tmux-jump/ruby、fzf/tldr popup、Yazi 都是后续增强。
+根 dotfiles 集成统一运行 `/env-setup`；它先创建安全链接并在私有 socket 验证，只有用户明确许可才 source 当前 server。完成后即可使用 `prefix=C-z`、`h/j/k/l` 导航和 `\`/`-` 分屏；`prefix + Enter` 进入原生复制模式，支持按字符或搜索跳转，不需要第三方插件；tldr 和 Yazi 按需安装。
 
 ---
 

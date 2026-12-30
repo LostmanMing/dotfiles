@@ -124,17 +124,26 @@ def yazi(session, project):
 
 
 def jump(session, _):
-    plugin = Path(session.env["HOME"]) / ".tmux/plugins/tmux-jump/scripts/tmux-jump.sh"
-    if not plugin.is_file() or not shutil.which("ruby"):
-        raise Unavailable("tmux-jump and Ruby are required")
-    session.output.clear()
-    session.send(b"\x1a s")
-    session.wait(lambda: b"char:" in session.output, 10, "tmux-jump character prompt")
-    session.send("u")
-    session.wait(lambda: session.tx("display-message", "-p", "-t", session.pane, "#{pane_in_mode}") == "1", 10, "jump target")
+    def state(fmt):
+        return session.tx("display-message", "-p", "-t", session.pane, fmt)
+
+    def move(keys, x, y, label):
+        session.send(keys)
+        session.wait(lambda: state("#{copy_cursor_x},#{copy_cursor_y}") == f"{x},{y}", 5, label)
+
+    session.send(b"\x1a\r")
+    session.wait(lambda: state("#{pane_mode}") == "copy-mode", 5, "prefix Enter enters copy mode")
+    move("gg0", 0, 0, "first fixture line")
+    move("fx", 4, 0, "native forward character jump")
+    move(";", 8, 0, "repeat character jump")
+    move(",", 4, 0, "reverse repeat")
+    move("0$Fx", 8, 0, "native backward character jump")
+    move(b"/jump_marker\r", 2, 1, "forward search across lines")
+    move("n", 4, 2, "next search match")
+    move("N", 2, 1, "previous search match")
     session.capture("jump-copy-mode")
     session.send(b"\x1b")
-    session.wait(lambda: session.tx("display-message", "-p", "-t", session.pane, "#{pane_in_mode}") == "0", 8, "jump cancellation")
+    session.wait(lambda: state("#{pane_in_mode}") == "0", 8, "exit copy mode")
 
 
 def status(session, project):
@@ -174,7 +183,7 @@ def ai(session, _):
     session.wait(lambda: {pane[0] for pane in session.panes()} == original, 8, 'Agent picker cancellation')
 
 
-def run_case(name, directory, config, binary, real_home, deadline):
+def run_case(name, directory, config, binary, deadline):
     if time.monotonic() >= deadline:
         raise RuntimeError("suite deadline exceeded")
     directory.mkdir()
@@ -190,10 +199,6 @@ def run_case(name, directory, config, binary, real_home, deadline):
     home = directory / "home"
     (home / ".config").mkdir(parents=True)
     (home / ".config/tmux").symlink_to(config.parent, target_is_directory=True)
-    plugins = real_home / ".tmux/plugins"
-    if plugins.is_dir():
-        (home / ".tmux").mkdir()
-        (home / ".tmux/plugins").symlink_to(plugins, target_is_directory=True)
     project = directory / "project"
     project.mkdir()
     (project / "visible-path.txt").write_text("path picker fixture\n")
@@ -216,7 +221,10 @@ def run_case(name, directory, config, binary, real_home, deadline):
         wrapper.chmod(0o700)
         env["PATH"] = str(wrappers) + ":" + env.get("PATH", "")
         env["VERIFY_YAZI"] = yazi_binary
-    text = 'TMUX_CLIPBOARD_FIXTURE' if name == 'clipboard' else "unique_target" if name == "jump" else str(project / "visible-path.txt")
+    text = {
+        "clipboard": "TMUX_CLIPBOARD_FIXTURE",
+        "jump": "abc x   x   end\n  jump_marker first\n    jump_marker second",
+    }.get(name, str(project / "visible-path.txt"))
     title = shell_command(['printf', '%s', '\x1b]0;QoderFixture | Working\x07']) + '; ' if name == 'ai' else ''
     command = title + shell_command(["printf", "%s\n", text]) + "; exec /bin/sh -i"
     with PrivateTmux(directory, binary, env, seconds=min(75, max(1, deadline - time.monotonic()))) as session:
@@ -250,7 +258,7 @@ def main():
     report = Report(directory)
     deadline = time.monotonic() + 140
     for name in selected:
-        report.case(name, lambda name=name: run_case(name, directory / name, args.config.resolve(), args.tmux_bin, Path.home(), deadline))
+        report.case(name, lambda name=name: run_case(name, directory / name, args.config.resolve(), args.tmux_bin, deadline))
     return report.exit_code()
 
 

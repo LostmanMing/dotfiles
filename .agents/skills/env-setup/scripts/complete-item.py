@@ -36,8 +36,6 @@ SHELL_TOOLS = tuple("shell." + tool for tool in SHELL_RELEASES)
 PLUGINS = {
     "shell.autosuggestions": "zsh-autosuggestions",
     "shell.highlighting": "zsh-syntax-highlighting",
-    "tmux.tpm": "tpm",
-    "tmux.jump": "tmux-jump",
 }
 ITEMS = tuple(PACKAGES) + tuple(PLUGINS) + SHELL_TOOLS + ("git.config", "nvim.debugpy", "nvim.lldb", "nvim.font")
 SCRIPTS = Path(__file__).resolve().parent

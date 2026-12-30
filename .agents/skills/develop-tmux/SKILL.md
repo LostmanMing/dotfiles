@@ -35,7 +35,7 @@ argument-hint: <要开发或排查的 tmux 功能>
 ## 排错顺序
 
 1. 捕获真实 pane、`display-message` 和脚本退出状态。
-2. 检查 client/server 版本、PATH、依赖、`TMUX_PLUGIN_MANAGER_PATH` 和软链。
+2. 检查 client/server 版本、PATH、依赖和软链。
 3. AI 状态按 `ai-panes.sh` → pane title/session JSON → `@ai_state`/`@ai_sess` → format → `ai-status.sh` 排查。
 4. popup 瞬间退出先直接运行脚本检查 fzf 参数与版本。
 5. 在隔离 socket 复现并修复根因，再回到用户路径验收。

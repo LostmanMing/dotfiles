@@ -10,8 +10,6 @@ import tempfile
 PLUGINS = {
     "zsh-autosuggestions": ("zsh-users/zsh-autosuggestions", "zsh-autosuggestions.zsh"),
     "zsh-syntax-highlighting": ("zsh-users/zsh-syntax-highlighting", "zsh-syntax-highlighting.zsh"),
-    "tpm": ("tmux-plugins/tpm", "tpm"),
-    "tmux-jump": ("schasse/tmux-jump", "scripts/tmux-jump.sh"),
 }
 
 
@@ -46,7 +44,7 @@ def main():
         raise RuntimeError("build directory must be absolute")
     repository, entry = PLUGINS[args.plugin]
     url = "https://github.com/" + repository + ".git"
-    target = home / ".tmux/plugins" / args.plugin if args.plugin in ("tpm", "tmux-jump") else build / "src" / args.plugin
+    target = build / "src" / args.plugin
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"
     if target.exists() or target.is_symlink():
